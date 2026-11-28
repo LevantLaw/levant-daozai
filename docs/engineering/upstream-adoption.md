@@ -1,0 +1,109 @@
+# 上游更新适配记录
+
+把上游 v0.6.70 / v0.6.71 中可吸纳的修复和功能适配到本 fork。第三类（插件生态、上游设置重构、自动更新链路等）不做。
+
+## 基线
+
+- fork：v2.0.0，基于上游 v0.6.66
+- 上游：v0.6.71（2026-11-27）
+- 分支：`local`
+- 方式：按功能手工移植，不整包 merge，不直接 cherry-pick
+- 粒度：一项一提交；每批结束可独立编译、跑对应测试
+- 版本号：分批期间不 bump，全部完成后再发版
+
+已知补丁可用性：
+
+- `edfa2cd` 的 `vendor/imap` 部分已验证可直接打补丁。
+- `f351a7e` 的日历部分、`301fc7c` 的 `vendor/egui-wgpu` 部分不能直接打，需手工对齐。
+- 其余提交按本地模块拆分手工移植。
+
+## 状态
+
+`[ ]` 未开始　`[~]` 进行中　`[x]` 已完成　`[-]` 跳过/不适用
+
+## 批次 0：建立记录
+
+| 状态 | 事项 |
+|---|---|
+| [x] | 创建本文件，记录批次、上游提交与本地落点 |
+| [x] | 确认批次顺序与提交粒度 |
+
+## 批次 1：可靠性（邮件 / 日历 / 渲染 / 通知）
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [x] | IMAP UID 收信 + 邮箱通知积压 | edfa2cd | `vendor/imap/src/client.rs`、`vendor/imap/src/parse.rs`、`src/mail.rs` | vendor 补丁直接可用；邮件测试通过 |
+| [x] | CalDAV Digest 认证 + TLS 错误分类 | f351a7e、c2c6845 | `src/calendar.rs`、新增 `src/calendar/digest.rs`、`src/calendar/digest_tests.rs`、`Cargo.toml` | Digest 单测 10 项、日历模块 136 项通过 |
+| [x] | 兼容渲染取帧失败内存积压 #351 | 301fc7c | `vendor/egui-wgpu/src/winit.rs`、`src/support/resources.rs` | 手工对齐；`cargo check --lib` 通过 |
+| [x] | 顶部任务栏遮挡通知点击 #301 | 507b394 | `src/os/native.rs`、`src/island/app.rs`、`src/island/frame.rs`、`src/main.rs`、`src/ui_tests.rs` | 通知命中区 UI 测试与原生测试通过 |
+| [x] | Gmail 手动代理 | 5223c02 | `src/mail/proxy.rs`、`src/mail/proxy_routing_tests.rs`、`src/mail.rs`、`src/island/settings.rs`、`src/mail/state.rs` | 代理单测 8 项、邮件 UI 测试 36 项通过 |
+| [x] | Windows 通知变化事件唤醒 #298 | 6b3c349、d7c38a1 | `src/windows_toasts/wake.rs`、`src/windows_toasts/listener.rs`、`Cargo.toml` | 事件订阅失败回退轮询；通知测试 25 项通过 |
+
+## 批次 2：低风险修复（UI / 音乐 / 健康）
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [ ] | 资源管理器避让 #333 | 8eaf4ee | `src/island/avoidance.rs`、`src/os/foreground.rs` | 点桌面、资源管理器窗口 |
+| [ ] | 长岛边缘悬停展开误收起 | 2d6424d | `src/island/`、`src/os/native.rs` | 长岛边缘展开/收起 |
+| [ ] | 微信唤起方式切换 | c0d26fd | `src/instant_messaging/wechat.rs`、`src/model.rs`、`src/island/settings.rs` | 托盘/快捷键两种方式 |
+| [ ] | 双周期额度环描边间距 | d6e8da9 | `src/quota/ui.rs` | 双周期额度卡片 |
+| [ ] | 波点曲目编号显示 | 93aec79 | `src/music/players/bodian.rs` | 波点播放歌名/歌手 |
+| [ ] | 输入法组字误保存/误选 | 042f938 | `src/island/settings.rs`、`src/weather/ui.rs` | 组字期间保存、选城市 |
+| [ ] | 喝水图表卡顿 | ed035e7 | `src/health/water.rs`、`src/health/page.rs` | 进度环/柱状图切换 |
+| [ ] | 组件增减居中偏移 | 743b8a3 | `src/island/layout.rs` | 增减岛体组件 |
+| [ ] | 兼容渲染背景模糊开关 | db11a4d | `src/island/app.rs`、`src/os/native.rs` | 兼容渲染开关 |
+| [ ] | 诊断原生归档 | 9b539fe | `src/os/diagnostics_tool.rs`、`src/startup/report.rs` | 生成诊断包 |
+
+## 批次 3：音乐兼容改造
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [ ] | 版本适配表 + 自动适配进度 | 243ce97、e49d37e | `src/music.rs`、新增 `src/music/compat.rs`、`src/music/players/` | 酷狗/网易云新旧版本 |
+| [ ] | 分项降级提示 + 系统事件通知 | 243ce97、a0f92b5、08dcc21 | `src/music.rs`、`src/music/players/` | 进度/时长/跳转独立降级 |
+| [ ] | 播放器兼容补充 | 7a2b933 等 | 按实际播放器 | 播放器回归 |
+
+## 批次 4：日历与邮件增强
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [ ] | 日程按日期浏览 | 898d72e | `src/calendar/ui.rs` | 日期列表切换 |
+| [ ] | 农历/节气/日期常驻 | 9614258、c9fc7f3、5cbf311、08e8610 | 新增 `src/calendar/lunar.rs`、`src/calendar/ui.rs`、`src/model.rs`、`src/island/layout.rs` | 农历显示、常驻日期 |
+| [ ] | 日期时间选择器 | e5326ba | `src/calendar/editor.rs` | 新建/编辑日程 |
+| [ ] | 邮箱仅提醒验证码 | 0cdf0f1 | `src/mail/`、`src/model.rs` | 验证码邮件开关 |
+| [ ] | 避让时横幅显示验证码 | b553ee2 | `src/island/banner.rs`、`src/mail/otp.rs` | 避让横幅、点击复制 |
+
+## 批次 5：页面管理与岛体交互
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [ ] | 页面关闭并隐藏侧栏入口 | ffdc53e | `src/island/settings.rs`、`src/island/nav.rs`、`src/model.rs` | 关闭/恢复页面 |
+| [ ] | 固定各页翻页箭头位置 | 0c216b6 | `src/island/` | 各页箭头位置 |
+| [ ] | 底部停靠与向上展开 | a2d5898 | `src/island/layout.rs`、`src/island/layout/dock.rs`、`src/model.rs` | 底部展开、任务栏避让 |
+| [ ] | 跨屏拖动与接缝停靠 | c16ba8e | `src/os/display_layout.rs`、`src/island/` | 跨屏、接缝两侧 |
+| [ ] | 截图/录屏时隐藏岛仔 | 2dc3801 | `src/island/`、`src/os/` | 截图、录屏开关 |
+
+## 批次 6：性能与设备
+
+| 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
+|---|---|---|---|---|
+| [ ] | 系统性能页 | da47dc8、3e4a4cc 等 | 新增 `src/performance.rs` + `src/performance/`、设置入口 | 采样、常驻指标 |
+| [ ] | 无线/蓝牙设备电量 | 78f4602、f0b6516、58107c8、1406f10 + 0.6.71 协议 | 新增 `src/wireless.rs` + `src/wireless/`、`src/os/bt.rs` | 设备识别、电量读取 |
+| [ ] | 兼容渲染 60fps/逐帧交付 | a7d923b、b048336、2147839、0f0890b | `src/os/layered.rs`、`src/visuals/` | 展开/收起/滚动帧率 |
+| [ ] | 帧诊断/慢帧记录 | e909979 等 | `src/os/layered.rs`、`src/startup/report.rs` | 诊断日志分段 |
+
+## 提交约定
+
+- 一项一提交；同批内相互依赖的改动可合并，但不同功能不混。
+- 提交信息：`fix(mail): 适配 IMAP UID 收信（upstream edfa2cd）`、`feat(calendar): 支持 CalDAV Digest（upstream f351a7e）`。
+- 每批结束：`cargo build` + 对应模块测试；UI 改动用 `target\x86_64-pc-windows-msvc\release\daozai.exe` 或 debug 版手测。
+- 全量测试较慢（回环 RST），按需跑，不作为每批阻塞项。
+- 每批提交后推送 `origin/local` 备份（按 AGENTS.md）；首次推送前确认。
+- 全部批次验证通过前不覆盖 `D:\Program Files\Daozai\daozai.exe`。
+
+## 不做（第三类）
+
+- 插件集市、插件 SDK、插件画布、GPU 材质、`mail.view`、插件页面排序、无线兼容包插件化。
+- 上游设置页/侧栏/主题重构、支持作者、感谢墙。
+- 上游自动更新提示与在线升级链路（fork 已改更新源）。
+- 实时工资/金价等官方插件。
+- vendored wgpu-hal 大版本更新（只取定点修复）。

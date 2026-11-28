@@ -7,6 +7,8 @@ pub(crate) mod page;
 pub(crate) mod settings;
 #[cfg(windows)]
 mod toast_source;
+#[cfg(windows)]
+mod wake;
 
 pub use history::WindowsNotice;
 #[cfg(windows)]

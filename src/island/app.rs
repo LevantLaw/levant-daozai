@@ -123,6 +123,8 @@ pub struct FrameOut {
     /// 极简细条只感应悬停，鼠标点击交给下面的应用。
     pub click_through: bool,
     pub notice_hit: Option<Rect>,
+    /// 当前可点击的通知范围（相对 `win` 左上角），供顶部任务栏遮挡判断。
+    pub top_bar_notice: Option<Rect>,
     /// 文件拖入感应区；独立于普通鼠标命中区。
     pub file_drop_zone: Option<Rect>,
     /// 展开状态立即生效，不等待展开动画结束。

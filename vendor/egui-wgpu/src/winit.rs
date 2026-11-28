@@ -4,7 +4,24 @@
 use crate::capture::{capture_channel, CaptureReceiver, CaptureSender, CaptureState};
 use crate::{renderer, RenderState, SurfaceErrorAction, WgpuConfiguration};
 use egui::{Context, Event, UserData, ViewportId, ViewportIdMap, ViewportIdSet};
-use std::{num::NonZeroU32, sync::Arc};
+use std::{
+    num::NonZeroU32,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+};
+
+static SURFACE_FAILURES: [AtomicUsize; 5] = [const { AtomicUsize::new(0) }; 5];
+static SKIPPED_FRAME_SUBMISSIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// 取出采样期间的取帧失败计数（超时、过期、丢失、内存不足、其他）和跳帧提交次数。
+pub fn take_surface_failures() -> ([usize; 5], usize) {
+    (
+        std::array::from_fn(|i| SURFACE_FAILURES[i].swap(0, Ordering::Relaxed)),
+        SKIPPED_FRAME_SUBMISSIONS.swap(0, Ordering::Relaxed),
+    )
+}
 
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
@@ -417,17 +434,39 @@ impl Painter {
             output_frame
         };
 
+        let free_textures = |state: &RenderState| {
+            let mut renderer = state.renderer.write();
+            for id in &textures_delta.free {
+                renderer.free_texture(id);
+            }
+        };
         let output_frame = match output_frame {
             Ok(frame) => frame,
-            Err(err) => match (*self.configuration.on_surface_error)(err) {
-                SurfaceErrorAction::RecreateSurface => {
+            Err(err) => {
+                let kind = match err {
+                    wgpu::SurfaceError::Timeout => 0,
+                    wgpu::SurfaceError::Outdated => 1,
+                    wgpu::SurfaceError::Lost => 2,
+                    wgpu::SurfaceError::OutOfMemory => 3,
+                    wgpu::SurfaceError::Other => 4,
+                };
+                SURFACE_FAILURES[kind].fetch_add(1, Ordering::Relaxed);
+
+                // 绘制已跳过，仍要提交纹理、顶点等已排队的上传，避免缓冲逐帧积压。
+                drop(user_cmd_bufs);
+                drop(encoder);
+                render_state.queue.submit([]);
+                SKIPPED_FRAME_SUBMISSIONS.fetch_add(1, Ordering::Relaxed);
+                free_textures(render_state);
+
+                if matches!(
+                    (*self.configuration.on_surface_error)(err),
+                    SurfaceErrorAction::RecreateSurface
+                ) {
                     Self::configure_surface(surface_state, render_state, &self.configuration);
-                    return vsync_sec;
                 }
-                SurfaceErrorAction::SkipFrame => {
-                    return vsync_sec;
-                }
-            },
+                return vsync_sec;
+            }
         };
 
         let mut capture_buffer = None;
@@ -523,12 +562,7 @@ impl Painter {
         // Free textures marked for destruction **after** queue submit since they might still be used in the current frame.
         // Calling `wgpu::Texture::destroy` on a texture that is still in use would invalidate the command buffer(s) it is used in.
         // However, once we called `wgpu::Queue::submit`, it is up for wgpu to determine how long the underlying gpu resource has to live.
-        {
-            let mut renderer = render_state.renderer.write();
-            for id in &textures_delta.free {
-                renderer.free_texture(id);
-            }
-        }
+        free_textures(render_state);
 
         if let Some(capture_buffer) = capture_buffer {
             if let Some(screen_capture_state) = &mut self.screen_capture_state {

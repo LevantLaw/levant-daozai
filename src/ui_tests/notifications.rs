@@ -1067,3 +1067,21 @@ fn unread_gallery(){
         }
     }
 }
+
+#[test]
+fn top_bar_notice_covers_the_compact_notice_badge(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.app.settings.island_lyrics=true;
+    h.media=crate::music::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,position:7.0,duration:120.0,..Default::default()};
+    h.app.set_lyrics("Track","Artist",120.0,crate::music::lyrics::parse_lrc("[00:00]晚风吹过了山岗\n[01:00]下一句"));
+    for _ in 0..60 {h.frame(vec![]);}
+    assert!(h.top_bar_notice.is_none(),"无通知时不应占用顶部任务栏判断");
+    h.app.alert("收到新邮件","会议通知及验证码 834921",5,false);
+    for _ in 0..60 {h.frame(vec![]);}
+    assert!(h.app.compact_notices());
+    let hit=h.top_bar_notice.expect("紧凑通知应提供置顶命中区");
+    assert!(hit.is_positive()&&hit.height()>10.0,"{hit:?}");
+    assert!(!hit.contains(h.hit.center()),"通知命中区应避开歌词：{hit:?}");
+    h.app.notice=None;h.frame(vec![]);
+    assert!(h.top_bar_notice.is_none(),"通知收起后不应继续抬升岛体");
+}

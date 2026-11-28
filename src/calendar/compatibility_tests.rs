@@ -99,12 +99,14 @@ fn mixed_caldav_response_preserves_readable_events_and_reports_resource_errors()
     let listener=TcpListener::bind("127.0.0.1:0").unwrap();let base=format!("http://{}/",listener.local_addr().unwrap());
     let worker=std::thread::spawn(move||{
         let (mut socket,_)=listener.accept().unwrap();let _=read_request(&mut socket);
-        let xml="<d:multistatus><d:response><d:href>/good.ics</d:href><c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:good\nDTSTART:20261112T020000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:bad\nDTSTART;TZID=Unsupported/Zone:20261112T100000\nEND:VEVENT\nEND:VCALENDAR</c:calendar-data></d:response><d:response><d:href>/private.ics</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>";
+        let xml="<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/good.ics</d:href><c:calendar-data>BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:good\nDTSTART:20261112T020000Z\nEND:VEVENT\nBEGIN:VEVENT\nUID:bad\nDTSTART;TZID=Unsupported/Zone:20261112T100000\nEND:VEVENT\nEND:VCALENDAR</c:calendar-data></d:response><d:response><d:href>/private.ics</d:href><d:status>HTTP/1.1 403 Forbidden</d:status></d:response></d:multistatus>";
         write!(socket,"HTTP/1.1 207 Result\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",xml.len()).unwrap();
         crate::support::test_support::settle(&mut socket);
     });
     let config=Config{provider:Provider::DingTalk,username:"mock".into(),href:None,server:Some(base.clone())};
-    let result=fetch_collection(&agent().unwrap(),&config,"mock",&base,"2026-11-01T00:00:00Z".parse().unwrap(),"2026-12-01T00:00:00Z".parse().unwrap());worker.join().unwrap();
+    let agent=agent().unwrap();
+    let mut client=DavClient::new(&agent,&config,"mock").unwrap();
+    let result=fetch_collection(&mut client,&base,"2026-11-01T00:00:00Z".parse().unwrap(),"2026-12-01T00:00:00Z".parse().unwrap());worker.join().unwrap();
     let fetched=result.unwrap();assert_eq!(fetched.events.len(),1);assert_eq!(fetched.events[0].uid,"good");
     assert_eq!((fetched.report.failed,fetched.report.invalid,fetched.report.status),(1,1,Some(403)));
 }
@@ -135,12 +137,12 @@ fn inaccessible_home_does_not_block_other_homes_or_hide_the_warning(){
             let(mut socket,_)=loop{if let Ok(socket)=listener.accept(){break socket;}assert!(Instant::now()<until,"缺少预期请求 {expected}");std::thread::sleep(Duration::from_millis(2));};
             let request=read_request(&mut socket);assert_eq!(request.split_whitespace().nth(1),Some(expected));
             let(status,body)=match expected{
-                "/"=>(207,"<response><href>/</href><calendar-home-set><href>/denied/</href><href>/home/</href></calendar-home-set></response>"),
+                "/"=>(207,"<response><href>/</href><c:calendar-home-set><href>/denied/</href><href>/home/</href></c:calendar-home-set></response>"),
                 "/denied/"=>(403,""),
-                "/home/"=>(207,"<response><href>/work/</href><resourcetype><calendar/></resourcetype></response>"),
-                _=>(207,"<response><href>/work/one.ics</href><calendar-data>BEGIN:VEVENT\nUID:work\nDTSTART:20261112T020000Z\nEND:VEVENT</calendar-data></response>"),
+                "/home/"=>(207,"<response><href>/work/</href><resourcetype><c:calendar/></resourcetype></response>"),
+                _=>(207,"<response><href>/work/one.ics</href><c:calendar-data>BEGIN:VEVENT\nUID:work\nDTSTART:20261112T020000Z\nEND:VEVENT</c:calendar-data></response>"),
             };
-            let body=format!("<multistatus>{body}</multistatus>");write!(socket,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            let body=format!(r#"<multistatus xmlns="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">{body}</multistatus>"#);write!(socket,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
             crate::support::test_support::settle(&mut socket);
         }
     });

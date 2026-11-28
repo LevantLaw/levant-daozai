@@ -659,9 +659,12 @@ impl eframe::App for Shell {
             let hit=if self.hidden || out.click_through && out.notice_hit.is_none() {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
             native.set_page_scroll_area(out.page_scroll_area.filter(|_|!self.hidden && out.expanded),ctx.pixels_per_point());
             native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)},if self.hidden{None}else{out.glass.as_deref()},ctx.pixels_per_point(), out.editing, !self.hidden && out.expanded);
-            if !self.hidden && self.app.settings.top_bar_mode()==daozai::model::TopBarMode::OnTop && !self.app.settings.dock.is_side() {
-                if let Some(display)=daozai::os::display_layout::selected(&self.app.displays,&self.app.settings.display_id) {
-                    native.keep_above_top_bar(display.bounds);
+            if !self.hidden && self.app.settings.dock==daozai::model::Dock::Top {
+                let on_top=self.app.settings.top_bar_mode()==daozai::model::TopBarMode::OnTop;
+                if let Some(display)=daozai::os::display_layout::selected(&self.app.displays,&self.app.settings.display_id)
+                    .filter(|_|on_top || out.top_bar_notice.is_some()) {
+                    let notice=out.top_bar_notice.filter(|_|!on_top).map(|rect|(rect,ctx.pixels_per_point()));
+                    native.keep_above_top_bar(display.bounds,notice);
                 }
             }
         }
