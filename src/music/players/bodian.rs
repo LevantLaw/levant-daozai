@@ -1,5 +1,5 @@
 //! 波点 1.1.7：只读已验证播放引擎的属性缓存与本机歌曲数据库。
-use super::{MediaKind,NowPlaying};
+use super::{compat,MediaKind,NowPlaying};
 use std::{ffi::{c_char,c_void,CString},io::Read,path::PathBuf,sync::Arc,time::{Duration,Instant}};
 
 type Handle=*mut c_void;
@@ -37,6 +37,10 @@ impl Process {
         let Some(pe)=self.read::<4>(base+60).map(u32::from_le_bytes).filter(|offset|*offset<4096)else{return false;};
         self.read::<4>(base+pe as usize+8).map(u32::from_le_bytes)==Some(stamp)
             && self.read::<4>(base+pe as usize+80).map(u32::from_le_bytes)==Some(size)
+    }
+    fn stamp(&self,base:usize)->Option<u32>{
+        let pe=self.read::<4>(base+60).map(u32::from_le_bytes).filter(|offset|*offset<4096)?;
+        self.read::<4>(base+pe as usize+8).map(u32::from_le_bytes)
     }
     fn node(&self,address:usize,depth:u8)->Option<serde_json::Value>{
         if depth>5{return None;}
@@ -96,7 +100,15 @@ impl Target {
                 let mut text=[0u16;260];let n=unsafe{K32GetModuleBaseNameW(process.0,base,text.as_mut_ptr(),260)} as usize;
                 match String::from_utf16_lossy(&text[..n]).as_str(){"media_kit_native_event_loop.dll"=>target.events=base,"libmpv-2.dll"=>target.mpv=base,"hotkey_manager_windows_plugin.dll"=>target.keys=base,_=>{}}
             }
-            if target.events!=0 && target.mpv!=0 && target.verified(&process){return Some(target);}
+            if target.events!=0 && target.mpv!=0 {
+                if target.verified(&process) {
+                    compat::set("bodian_pc.exe",compat::Item::Reader,compat::Support::Ok);
+                    return Some(target);
+                }
+                // 波点在运行但播放组件不是已适配的版本：歌名仍可来自系统媒体会话，进度和歌词读不到。
+                compat::set("bodian_pc.exe",compat::Item::Reader,compat::Support::Unavailable("播放组件版本不在适配表里（已适配波点 1.1.7）".into()));
+                if process.stamp(target.events).is_some_and(|stamp|stamp<0x69fea10a) {compat::outdated("bodian_pc.exe");}
+            }
         }
         None
     }

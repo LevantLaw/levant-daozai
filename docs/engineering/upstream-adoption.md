@@ -58,9 +58,9 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [ ] | 版本适配表 + 自动适配进度 | 243ce97、e49d37e | `src/music.rs`、新增 `src/music/compat.rs`、`src/music/players/` | 酷狗/网易云新旧版本 |
-| [ ] | 分项降级提示 + 系统事件通知 | 243ce97、a0f92b5、08dcc21 | `src/music.rs`、`src/music/players/` | 进度/时长/跳转独立降级 |
-| [ ] | 播放器兼容补充 | 7a2b933 等 | 按实际播放器 | 播放器回归 |
+| [x] | 版本适配表 + 自动适配进度 | 243ce97、e49d37e | `src/music/players/netease_timeline.rs`、新增 `src/music/compat.rs` | 适配表、自动适配与学习测试通过 |
+| [x] | 分项降级提示 + 系统事件通知 | 243ce97、a0f92b5、08dcc21 | `src/music/compat.rs`、`src/music/lyrics_state.rs`、`src/island/layout.rs`、`src/music/playback.rs`、`src/music/players/{bodian,kuwo,kugou_metadata}.rs` | 版本较旧提示与歌词回退测试通过；系统事件唤醒与兜底间隔测试通过；兼容卡片与开关已按上游移除，预览导出测试不适用 |
+| [x] | 播放器兼容补充 | 7a2b933 等 | `src/music/playback.rs`、`src/music/players/netease_timeline.rs` | 事件登记完整性、`sampled_at` 变化重绘测试通过；窗口胶囊空隙部分留批次 5 |
 
 ## 批次 4：日历与邮件增强
 

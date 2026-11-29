@@ -89,12 +89,18 @@ impl App {
     pub(crate) fn lyric_position(&self)->f32 {(self.media.position-self.settings.lyric_delay_ms as f64/1000.0)as f32}
 
     pub(crate) fn island_lyric(&self) -> Option<(usize,&str)> {
-        if !self.island_lyrics_active(){return None;}
+        if !self.island_lyrics_active() || self.music_lyrics_limited(){return None;}
         if !lyric_key_matches(&self.ly.key,&self.media) {return None;}
         let lyrics=self.ly.lyrics.as_ref().filter(|lyrics|lyrics.synced)?;
         let index=lyrics.index_at(self.lyric_position())?;
         let text=lyrics.lines.get(index)?.text.trim();
         (!text.is_empty()).then_some((index,text))
+    }
+
+    /// 当前歌曲没有进度采样且备用读取不可用时，岛上显示歌名。
+    pub(crate) fn music_lyrics_limited(&self)->bool {
+        #[cfg(windows)] {self.media.sampled_at.is_none() && crate::music::compat::lyrics_limited(&self.media.source)}
+        #[cfg(not(windows))] {false}
     }
 
     /// 媒体进度在两次 SMTC 刷新之间按时间外推，进度条才会连续走动。
@@ -129,6 +135,9 @@ impl App {
         let other_song=matches!((self.media.song_id,np.song_id),(Some(old),Some(new)) if old!=new);
         if self.media.source != np.source || other_song { self.ly=LyricsState::default(); }
         self.media = np;
+        // 播放器版本比已适配的旧、歌词无法同步：岛下浮出一句提示，同一播放器版本只提醒一次。
+        #[cfg(windows)]
+        if let Some(message)=crate::music::compat::take_update_notice() {self.say(message);self.toast_below=true;}
         if let Some(image)=&self.media.artwork {
             if !self.music_artwork.as_ref().is_some_and(|(old,_)|std::sync::Arc::ptr_eq(old,image)) {
                 self.music_artwork=Some((image.clone(),ctx.load_texture("music-artwork",image.clone(),egui::TextureOptions::LINEAR)));

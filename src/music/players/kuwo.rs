@@ -1,5 +1,5 @@
 //! 酷我 9.6：读取已验证音频服务的歌曲、输出时钟与暂停标记。
-use super::{MediaKind,NowPlaying};
+use super::{compat,MediaKind,NowPlaying};
 use std::{ffi::c_void,io::Read,path::PathBuf,sync::Arc,time::{Duration,Instant}};
 use windows::{core::w,Win32::{Foundation::{CloseHandle,HWND,LPARAM,RECT,WPARAM},System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot,Process32FirstW,Process32NextW,PROCESSENTRY32W,TH32CS_SNAPPROCESS},UI::{HiDpi::{SetThreadDpiAwarenessContext,DPI_AWARENESS_CONTEXT,DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},WindowsAndMessaging::*}}};
 
@@ -89,7 +89,13 @@ impl Target {
                 "playercore.dll"=>target.core=base,"ckuwoplayer.dll"=>target.player=base,"in_ffaudio.dll"=>target.input=base,"out_kw_ds.dll"=>target.output=base,_=>{}
             }
         }
-        target.valid(&process).then_some(target)
+        let valid=target.valid(&process);
+        // 酷我在运行但音频服务不是已适配的版本：读不到歌名、进度和本机歌词。
+        compat::set("kwmusic.exe",compat::Item::Reader,if valid{compat::Support::Ok}
+            else{compat::Support::Unavailable("音频服务版本不在适配表里（已适配酷我 9.6）".into())});
+        let stamp=process.number(target.core+60).filter(|pe|*pe<4096).and_then(|pe|process.number(target.core+pe as usize+8));
+        if !valid && target.core!=0 && stamp.is_some_and(|stamp|stamp<0x6a1fa2a8) {compat::outdated("kwmusic.exe");}
+        valid.then_some(target)
     }
     fn snapshot(&self,process:&Process)->Option<NowPlaying>{
         let core=self.core+0x25750;

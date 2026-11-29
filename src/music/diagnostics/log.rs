@@ -67,6 +67,7 @@ pub(crate) fn player(source:&str) {
     for pid in crate::music::playback::process::pids_named(exe) {
         let Some(path)=crate::music::playback::process::image_path(pid) else{continue;};
         let version=file_version(&path);
+        crate::music::compat::set_version(exe,&version);
         if changed(&format!("播放器 · {exe} pid{pid}"),&version) {
             write(&format!("播放器 · {source} → {exe} 版本{version}"));
         }

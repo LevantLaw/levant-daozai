@@ -1,5 +1,7 @@
 //! 音乐：系统媒体会话、各播放器适配、歌词、播放页与设置。
 
+#[cfg(windows)]
+pub(crate) mod compat;
 pub(crate) mod cover;
 #[cfg(windows)]
 pub(crate) mod diagnostics;

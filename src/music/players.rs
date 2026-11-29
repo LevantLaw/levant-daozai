@@ -16,6 +16,8 @@ pub(crate) mod netease_timeline;
 
 // 播放器适配文件通过 `super::` 使用播放核心的接口。
 #[cfg(windows)]
+pub(crate) use crate::music::compat;
+#[cfg(windows)]
 pub(crate) use crate::music::diagnostics::log as music_log;
 #[cfg(windows)]
 pub(crate) use crate::music::playback::process as player_process;
