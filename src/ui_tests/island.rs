@@ -2,6 +2,38 @@
 use super::*;
 
 #[test]
+fn bottom_dock_hover_opens_upward_with_stable_edge_and_visible_header() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let win=Rect::from_min_size(Pos2::ZERO,Vec2::new(WIN_W,WIN_H));
+    for shape in crate::model::IslandShape::ALL {
+        let mut h=H::new();
+        h.app.settings.dock=crate::model::Dock::Bottom;
+        h.app.settings.island_shape=shape;
+        for _ in 0..60 {h.frame(vec![]);}
+        let body=|h:&H|h.app.island_rect(win,h.app.w.pos,h.app.h.pos);
+        let start=body(&h);
+        let pointer=win.center_bottom()-Vec2::Y;
+        assert!(h.hit.contains(pointer) && !h.hit.contains(win.center_top()));
+        h.cursor=Some(pointer);
+        let mut animated=false;
+        for _ in 0..100 {
+            h.frame(vec![]);
+            let panel=body(&h);
+            assert!((panel.bottom()-start.bottom()).abs()<0.01);
+            animated|=panel.top()<start.top()-4.0 && panel.height()<h.app.expanded_height()-4.0;
+        }
+        let panel=body(&h);
+        assert!(animated && h.app.open && panel.top()<start.top()-60.0);
+        assert!(h.region.contains(panel.center()) && h.hit.contains(panel.center()));
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)
+            if t.galley.text()=="09:41" && s.clip_rect.contains(t.visual_bounding_rect().center()))));
+        h.cursor=None;
+        for _ in 0..120 {h.frame(vec![]);}
+        assert!(!h.app.open && (body(&h).top()-start.top()).abs()<1.0);
+    }
+}
+
+#[test]
 fn island_meshes_stay_valid_after_long_uptime_and_repeated_hover(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();h.app.page=0;h.power=(Some(100),true);
@@ -588,7 +620,7 @@ fn avoidance_picker_add_remove_and_save() {
         h.ctx.run(egui::RawInput{time:Some(h.t),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(600.0,560.0))),events,..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{
                 ui.heading("常规");
-                h.app.avoidance.section(ui,&mut h.app.settings);
+                let _=h.app.avoidance.section(ui,&mut h.app.settings,None);
             });
             h.app.avoidance.dialog(ctx,&mut h.app.settings);
         })
@@ -660,7 +692,7 @@ fn avoidance_fold_header_controls_do_not_toggle_the_fold() {
     fn draw(h:&mut H,events:Vec<egui::Event>)->egui::FullOutput {
         h.t+=1.0/60.0;
         h.ctx.run(egui::RawInput{time:Some(h.t),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(600.0,560.0))),events,..Default::default()},|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|{h.app.avoidance.section(ui,&mut h.app.settings);});
+            egui::CentralPanel::default().show(ctx,|ui|{let _=h.app.avoidance.section(ui,&mut h.app.settings,None);});
         })
     }
     fn point(out:&egui::FullOutput,label:&str)->Pos2 {

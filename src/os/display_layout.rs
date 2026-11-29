@@ -5,16 +5,24 @@ pub struct Bounds { pub left:i32, pub top:i32, pub right:i32, pub bottom:i32 }
 #[derive(Clone, Debug)]
 pub struct Display { pub id:String, pub label:String, pub bounds:Bounds,
     /// 工作区四边：任务栏或 AppBar 登记后会比屏幕范围更靠内。
-    pub work_top:i32, pub work_left:i32, pub work_right:i32, pub primary:bool }
+    pub work_top:i32, pub work_left:i32, pub work_right:i32, pub work_bottom:i32,
+    /// 本屏底边注册的自动隐藏栏窗口句柄，0 表示没有。
+    pub auto_bottom:usize, pub primary:bool, pub dpi:u32 }
 
-/// 岛体摆放用的屏幕范围：顶部停靠按设置避开顶部工作区；左右停靠自动避开左 / 右工作区。
-/// 只认对应边缘三分之一以内的占用，异常的工作区不会把岛推到屏幕中间。
+/// 岛体摆放用的屏幕范围：顶部停靠按设置避开顶部工作区；左右停靠自动避开左 / 右工作区；
+/// 底部停靠贴住任务栏上沿。只认对应边缘三分之一以内的占用，异常的工作区不会把岛推到屏幕中间。
 pub fn placement_bounds(display:&Display, dock:crate::model::Dock, avoid_top_bar:bool)->Bounds {
     let mut b=display.bounds;
     match dock {
         crate::model::Dock::Top => {
             let reserved=display.work_top-b.top;
             if avoid_top_bar && reserved>0 && reserved<=(b.bottom-b.top)/3 {b.top=display.work_top;}
+        }
+        crate::model::Dock::Bottom => {
+            b.bottom=display.bottom_edge();
+            if display.work_left>=b.left && display.work_right<=b.right && display.work_right>display.work_left {
+                b.left=display.work_left;b.right=display.work_right;
+            }
         }
         crate::model::Dock::Left => {
             let reserved=display.work_left-b.left;
@@ -33,6 +41,65 @@ pub fn selected<'a>(displays:&'a [Display],id:&str)->Option<&'a Display>{
         .or_else(||displays.iter().find(|d|d.primary)).or_else(||displays.first())
 }
 
+/// 两个屏幕在光标所在行或列相接时，返回光标进入本屏的深度和本屏的停靠边。
+pub(crate) fn shared_edge(b:Bounds, other:Bounds, (x,y):(i32,i32))->Option<(i32,crate::model::Dock)> {
+    use crate::model::Dock;
+    if (b.top.max(other.top)..b.bottom.min(other.bottom)).contains(&y) {
+        if b.left==other.right {return Some((x-b.left,Dock::Left));}
+        if b.right==other.left {return Some((b.right-x,Dock::Right));}
+    }
+    if (b.left.max(other.left)..b.right.min(other.right)).contains(&x) {
+        if b.top==other.bottom {return Some((y-b.top,Dock::Top));}
+        if b.bottom==other.top {return Some((b.bottom-y,Dock::Bottom));}
+    }
+    None
+}
+
+/// 光标越过共享边 16 个目标屏逻辑点后才换屏。一次快速移动可以直接命中远处的显示器。
+pub(crate) fn drag_target<'a>(displays:&'a [Display],active:&'a Display,point:(i32,i32),zoom:f32)->&'a Display {
+    displays.iter().find(|d|{
+        let b=d.bounds;
+        (b.left..b.right).contains(&point.0) && (b.top..b.bottom).contains(&point.1)
+    }).filter(|d|d.id!=active.id && shared_edge(d.bounds,active.bounds,point)
+        .is_none_or(|(depth,_)|depth as f32>=16.0*d.scale(zoom))).unwrap_or(active)
+}
+
+impl Display {
+    pub fn scale(&self,zoom:f32)->f32 {self.dpi as f32/96.0*zoom}
+
+    /// 常显任务栏以本屏工作区底边为准。自动隐藏时，留出系统唤出热区。
+    pub fn bottom_edge(&self)->i32 {
+        if self.auto_bottom!=0 {self.bounds.bottom-3}
+        else if self.work_bottom>self.bounds.top && self.work_bottom<=self.bounds.bottom {self.work_bottom}
+        else {self.bounds.bottom}
+    }
+
+    /// 底部自动隐藏任务栏是否已滑出。Explorer 有时保留原窗口矩形，沿任务栏取样，
+    /// 避免被岛体遮住的单点造成反复显隐。
+    #[cfg(windows)]
+    pub fn bottom_bar_revealed(&self)->bool {
+        use windows::Win32::{Foundation::{HWND,POINT,RECT},UI::WindowsAndMessaging::{GetWindowRect,IsWindowVisible,WindowFromPoint,GetAncestor,GA_ROOT}};
+        if self.auto_bottom==0 {return false;}
+        let hwnd=HWND(self.auto_bottom as _);
+        let mut r=RECT::default();
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || GetWindowRect(hwnd,&mut r).is_err() ||
+                !self.bottom_bar_overlaps(Bounds{left:r.left,top:r.top,right:r.right,bottom:r.bottom}) {return false;}
+            let left=r.left.max(self.bounds.left);
+            let right=r.right.min(self.bounds.right)-1;
+            let y=self.bottom_edge()-1;
+            let inset=8.min((right-left)/2);
+            [left+inset,left+(right-left)/2,right-inset].into_iter()
+                .any(|x|GetAncestor(WindowFromPoint(POINT{x,y}),GA_ROOT)==hwnd)
+        }
+    }
+
+    fn bottom_bar_overlaps(&self,bar:Bounds)->bool {
+        self.auto_bottom!=0 && bar.left<self.bounds.right && bar.right>self.bounds.left &&
+            bar.bottom>=self.bottom_edge() && bar.top<self.bottom_edge()
+    }
+}
+
 #[cfg(windows)]
 pub fn connected()->Vec<Display>{
     use windows::{core::PCWSTR,Win32::{Foundation::{BOOL,LPARAM,RECT},Graphics::Gdi::*,UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME}};
@@ -49,7 +116,14 @@ pub fn connected()->Vec<Display>{
             let primary=info.monitorInfo.dwFlags&1!=0;
             let label=format!("显示器 {number}{} · {} × {}{}",if name.is_empty(){String::new()}else{format!(" · {name}")},r.right-r.left,r.bottom-r.top,if primary{" · 主屏"}else{""});
             let displays=&mut *(data.0 as *mut Vec<Display>);
-            displays.push(Display{id:if stable_id.is_empty(){device}else{stable_id},label,bounds:Bounds{left:r.left,top:r.top,right:r.right,bottom:r.bottom},work_top:info.monitorInfo.rcWork.top,work_left:info.monitorInfo.rcWork.left,work_right:info.monitorInfo.rcWork.right,primary});
+            use windows::Win32::UI::Shell::{SHAppBarMessage,APPBARDATA,ABM_GETAUTOHIDEBAREX,ABE_BOTTOM};
+            let mut bar=APPBARDATA{cbSize:std::mem::size_of::<APPBARDATA>() as u32,uEdge:ABE_BOTTOM,rc:r,..Default::default()};
+            let auto_bottom=SHAppBarMessage(ABM_GETAUTOHIDEBAREX,&mut bar);
+            let work=info.monitorInfo.rcWork;
+            use windows::Win32::UI::HiDpi::{GetDpiForMonitor,MDT_EFFECTIVE_DPI};
+            let (mut dpi,mut dpi_y)=(96,96);
+            if GetDpiForMonitor(monitor,MDT_EFFECTIVE_DPI,&mut dpi,&mut dpi_y).is_err() || dpi==0 {dpi=96;}
+            displays.push(Display{id:if stable_id.is_empty(){device}else{stable_id},label,bounds:Bounds{left:r.left,top:r.top,right:r.right,bottom:r.bottom},work_top:work.top,work_left:work.left,work_right:work.right,work_bottom:work.bottom,auto_bottom,primary,dpi});
         }
         BOOL(1)
     }
@@ -85,6 +159,13 @@ pub fn island_origin_offset(m:Bounds, island_width:f32, scale:f32, offset:f32)->
     let offset=if offset.is_finite(){offset.clamp(-1.0,1.0)}else{0.0};
     let shift=(island_travel(m,scale)*offset as f64).round();
     Some(((x as f64+shift).clamp(i32::MIN as f64,i32::MAX as f64) as i32,y))
+}
+
+/// 上下停靠共用水平位置；底部停靠时画布贴着屏幕底边向上展开。
+pub fn horizontal_origin(m:Bounds,dock:crate::model::Dock,scale:f32,offset:f32)->Option<(i32,i32)> {
+    let (x,y)=island_origin_offset(m,crate::model::WIN_W,scale,offset)?;
+    let y=if dock==crate::model::Dock::Bottom {m.bottom-(crate::model::WIN_H*scale).round() as i32}else{y};
+    Some((x,y))
 }
 
 /// 左右停靠：画布贴着屏幕左 / 右边，竖直方向按 `offset`（-1 最上 … 0 居中 … 1 最下）移动，
@@ -195,10 +276,56 @@ mod shift_slack_tests {
 }
 
 #[cfg(test)]
+mod bottom_dock_tests {
+    use super::*;
+    use crate::model::Dock;
+
+    fn screen(bounds:Bounds,work:Bounds,auto_bottom:usize)->Display {
+        Display{id:"屏幕".into(),label:String::new(),bounds,work_top:work.top,work_left:work.left,work_right:work.right,work_bottom:work.bottom,auto_bottom,primary:bounds.left==0,dpi:144}
+    }
+
+    #[test]
+    fn persistent_taskbar_anchors_to_work_area_at_every_island_size() {
+        let bounds=Bounds{left:0,top:0,right:2560,bottom:1440};
+        let display=screen(bounds,Bounds{bottom:1368,..bounds},0);
+        for scale in [1.0,1.5,2.0] {
+            let b=placement_bounds(&display,Dock::Bottom,false);
+            let (_,y)=horizontal_origin(b,Dock::Bottom,scale,0.8).unwrap();
+            assert_eq!(y+(crate::model::WIN_H*scale).round() as i32,1368);
+        }
+    }
+
+    #[test]
+    fn autohide_reserves_trigger_strip_and_yields_only_when_revealed() {
+        let bounds=Bounds{left:0,top:0,right:2560,bottom:1440};
+        let display=screen(bounds,Bounds{bottom:1438,..bounds},1);
+        let edge=placement_bounds(&display,Dock::Bottom,false).bottom;
+        assert_eq!(edge,1437);
+        for (top,overlap) in [(1438,false),(edge,false),(edge-1,true),(1368,true),(1438,false)] {
+            assert_eq!(display.bottom_bar_overlaps(Bounds{top,bottom:top+72,..bounds}),overlap);
+        }
+        assert!(!display.bottom_bar_overlaps(Bounds{left:-1920,right:0,top:1368,bottom:1440}));
+    }
+
+    #[test]
+    fn secondary_without_taskbar_uses_its_own_physical_bottom() {
+        let bounds=Bounds{left:-1920,top:-1080,right:0,bottom:0};
+        let secondary=screen(bounds,bounds,0);
+        let primary=screen(Bounds{left:0,top:0,right:2560,bottom:1440},Bounds{left:0,top:0,right:2560,bottom:1368},0);
+        assert_eq!(primary.bottom_edge(),1368);
+        let b=placement_bounds(&secondary,Dock::Bottom,true);
+        assert_eq!(b,bounds);
+        let (x,y)=horizontal_origin(b,Dock::Bottom,1.5,0.0).unwrap();
+        assert_eq!(y,-(crate::model::WIN_H*1.5).round() as i32);
+        assert!(x<0);
+    }
+}
+
+#[cfg(test)]
 mod top_bar_tests {
     use super::*;
     use crate::model::Dock;
-    fn display(bounds:Bounds,work_top:i32)->Display {Display{id:"d".into(),label:"d".into(),bounds,work_top,work_left:bounds.left,work_right:bounds.right,primary:true}}
+    fn display(bounds:Bounds,work_top:i32)->Display {Display{id:"d".into(),label:"d".into(),bounds,work_top,work_left:bounds.left,work_right:bounds.right,work_bottom:bounds.bottom,auto_bottom:0,primary:true,dpi:96}}
     #[test]
     fn avoiding_the_top_bar_starts_below_it_and_keeps_other_edges(){
         for (m,bar) in [(Bounds{left:0,top:0,right:1920,bottom:1080},28),(Bounds{left:-2560,top:-400,right:0,bottom:1040},42)] {
@@ -218,7 +345,7 @@ mod top_bar_tests {
     #[test]
     fn side_docks_follow_their_own_work_area_edge_and_ignore_the_top_bar(){
         let m=Bounds{left:0,top:0,right:1920,bottom:1080};
-        let d=Display{id:"d".into(),label:"d".into(),bounds:m,work_top:48,work_left:60,work_right:1880,primary:true};
+        let d=Display{id:"d".into(),label:"d".into(),bounds:m,work_top:48,work_left:60,work_right:1880,work_bottom:m.bottom,auto_bottom:0,primary:true,dpi:96};
         assert_eq!(placement_bounds(&d,Dock::Top,false),m,"顶部停靠不因左右工作区改变");
         assert_eq!(placement_bounds(&d,Dock::Left,false),Bounds{left:60,..m},"左停靠自动避开左侧任务栏");
         assert_eq!(placement_bounds(&d,Dock::Right,false),Bounds{right:1880,..m},"右停靠自动避开右侧任务栏");
@@ -303,8 +430,8 @@ mod tests {
         if !displays.is_empty(){assert_eq!(displays.iter().filter(|d|d.primary).count(),1);}
     }
     #[test] fn display_selection_survives_reordering_disconnect_and_reconnect(){
-        let primary=Display{id:"internal".into(),label:"内屏".into(),bounds:Bounds{left:0,top:0,right:1920,bottom:1080},work_top:0,work_left:0,work_right:1920,primary:true};
-        let external=Display{id:"external".into(),label:"外屏".into(),bounds:Bounds{left:-2560,top:-400,right:0,bottom:1040},work_top:-400,work_left:-2560,work_right:0,primary:false};
+        let primary=Display{id:"internal".into(),label:"内屏".into(),bounds:Bounds{left:0,top:0,right:1920,bottom:1080},work_top:0,work_left:0,work_right:1920,work_bottom:1080,auto_bottom:0,primary:true,dpi:96};
+        let external=Display{id:"external".into(),label:"外屏".into(),bounds:Bounds{left:-2560,top:-400,right:0,bottom:1040},work_top:-400,work_left:-2560,work_right:0,work_bottom:1040,auto_bottom:0,primary:false,dpi:144};
         for displays in [vec![primary.clone(),external.clone()],vec![external.clone(),primary.clone()]] {
             assert_eq!(selected(&displays,"").unwrap().id,"internal");
             let target=selected(&displays,"external").unwrap();assert_eq!(target.id,"external");

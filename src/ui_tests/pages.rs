@@ -19,6 +19,51 @@ fn arrows_and_dots_switch_pages() {
 }
 
 #[test]
+fn page_arrows_stay_at_same_position_across_pages_and_docks() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    use crate::model::Dock;
+
+    for dock in [Dock::Top,Dock::Bottom,Dock::Left,Dock::Right] {
+        let mut h=H::new();
+        h.app.settings.dock=dock;
+        h.app.settings.visible_pages.fill(true);
+        let pages=h.app.settings.page_order;
+        h.app.show_page(pages[0]);
+        for _ in 0..100 {h.frame(vec![]);}
+
+        let arrow_rects=|h:&H| ["nav-l","nav-r"].map(|id| {
+            let rect=h.ctx.read_response(egui::Id::new(("card",true,id)))
+                .expect("展开后应显示翻页箭头").interact_rect;
+            assert!((rect.size()-Vec2::splat(26.0)).length()<0.01);
+            rect
+        });
+        let fixed=arrow_rects(&h);
+        for (arrow,targets) in [(1,pages[1..].to_vec()),(0,pages[..pages.len()-1].iter().rev().copied().collect())] {
+            let pos=fixed[arrow].center();
+            h.cursor=Some(pos);
+            h.frame(vec![egui::Event::PointerMoved(pos)]);
+            for target in targets {
+                for pressed in [true,false] {
+                    h.cursor=Some(pos);
+                    h.frame(vec![egui::Event::PointerButton {
+                        pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default(),
+                    }]);
+                }
+                assert_eq!(h.app.page,target,"{dock:?} 停靠时应能在同一个位置连续点击翻页");
+                for _ in 0..20 {
+                    h.cursor=Some(pos);
+                    h.frame(vec![]);
+                    for (actual,expected) in arrow_rects(&h).into_iter().zip(fixed) {
+                        assert!((actual.center()-expected.center()).length()<0.01,
+                            "{dock:?} 停靠切到第 {target} 页时，翻页箭头位置发生移动");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn wheel_navigation_reaches_every_page_in_both_directions(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.shelf.items.clear();h.app.todos.items.clear();
@@ -169,7 +214,9 @@ fn page_visibility_is_saved_and_sets_the_starting_page() {
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=000000\n").unwrap();
     assert_eq!(crate::model::Settings::load().visible_pages,[true,false,false,false,false,false,false,false,false,false,false,false]);
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=1000000\n").unwrap();
-    assert_eq!(crate::model::Settings::load().visible_pages,[true,false,false,false,false,false,false,true,true,true,true,true],"旧版页面开关应保留，并开启新增的日程页、天气页、AI 会话页、Windows 通知页与剪贴板页");
+    let legacy=crate::model::Settings::load();
+    assert_eq!(legacy.visible_pages,[true,false,false,false,false,false,false,true,true,true,true,true],"旧版页面开关应保留，并开启新增的日程页、天气页、AI 会话页、Windows 通知页与剪贴板页");
+    assert_eq!(legacy.hidden_settings_pages,[false;12],"旧版关闭的页面应保留设置入口");
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=invalid\n").unwrap();
     assert_eq!(crate::model::Settings::load().visible_pages,[true;12]);
 }

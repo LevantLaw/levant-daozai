@@ -60,7 +60,7 @@
 |---|---|---|---|---|
 | [x] | 版本适配表 + 自动适配进度 | 243ce97、e49d37e | `src/music/players/netease_timeline.rs`、新增 `src/music/compat.rs` | 适配表、自动适配与学习测试通过 |
 | [x] | 分项降级提示 + 系统事件通知 | 243ce97、a0f92b5、08dcc21 | `src/music/compat.rs`、`src/music/lyrics_state.rs`、`src/island/layout.rs`、`src/music/playback.rs`、`src/music/players/{bodian,kuwo,kugou_metadata}.rs` | 版本较旧提示与歌词回退测试通过；系统事件唤醒与兜底间隔测试通过；兼容卡片与开关已按上游移除，预览导出测试不适用 |
-| [x] | 播放器兼容补充 | 7a2b933 等 | `src/music/playback.rs`、`src/music/players/netease_timeline.rs` | 事件登记完整性、`sampled_at` 变化重绘测试通过；窗口胶囊空隙部分留批次 5 |
+| [x] | 播放器兼容补充 | 7a2b933 等 | `src/music/playback.rs`、`src/music/players/netease_timeline.rs` | 事件登记完整性、`sampled_at` 变化重绘测试通过；窗口胶囊空隙在批次 5 完成 |
 
 ## 批次 4：日历与邮件增强
 
@@ -76,11 +76,12 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [ ] | 页面关闭并隐藏侧栏入口 | ffdc53e | `src/island/settings.rs`、`src/island/nav.rs`、`src/model.rs` | 关闭/恢复页面 |
-| [ ] | 固定各页翻页箭头位置 | 0c216b6 | `src/island/` | 各页箭头位置 |
-| [ ] | 底部停靠与向上展开 | a2d5898 | `src/island/layout.rs`、`src/island/layout/dock.rs`、`src/model.rs` | 底部展开、任务栏避让 |
-| [ ] | 跨屏拖动与接缝停靠 | c16ba8e | `src/os/display_layout.rs`、`src/island/` | 跨屏、接缝两侧 |
-| [ ] | 截图/录屏时隐藏岛仔 | 2dc3801 | `src/island/`、`src/os/` | 截图、录屏开关 |
+| [x] | 页面关闭并隐藏侧栏入口 | ffdc53e | `src/island/settings.rs`、`src/island/nav.rs`、`src/model.rs` | `page_visibility_skips_hidden_pages_in_every_navigation_control` 等通过 |
+| [x] | 固定各页翻页箭头位置 | 0c216b6 | `src/island/nav.rs`、`src/calendar/ui.rs` | `page_arrows_stay_at_same_position_across_pages_and_docks` 通过 |
+| [x] | 底部停靠与向上展开 | a2d5898 | `src/island/layout.rs`、`src/island/layout/dock.rs`、`src/island/frame.rs`、`src/os/display_layout.rs`、`src/os/foreground.rs`、`src/model.rs` | `bottom_dock_hover_opens_upward_with_stable_edge_and_visible_header`、`bottom_dock_drag_snaps_at_taskbar_top_before_cursor_enters_taskbar` 通过 |
+| [x] | 跨屏拖动与接缝停靠 | c16ba8e | `src/os/display_layout.rs`、`src/island/layout.rs`、`src/island/frame.rs`、`src/island/app.rs`、`src/main.rs` | `island_position_drag_crosses_shared_edge_and_persists_target` 通过 |
+| [x] | 截图/录屏时隐藏岛仔 | 2dc3801 | 新增 `src/os/native/capture.rs`、`src/os/native.rs`、`src/os/composition.rs`、`src/island/avoidance.rs`、`src/main.rs`、`src/model.rs` | `capture_exclusion_*`、`capture_exclusion_defaults_to_disabled_and_round_trips` 通过 |
+| [x] | 窗口胶囊空隙唤醒悬停 | 7a2b933 | `src/os/native.rs`、`src/main.rs` | `collapsed_pill_wakes_at_the_docked_edge_outside_the_native_outline` 通过；音乐部分批次 3 已完成，窗口裁剪修复本地无对应实现 |
 
 ## 批次 6：性能与设备
 

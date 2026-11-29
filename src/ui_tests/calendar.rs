@@ -944,6 +944,10 @@ fn calendar_dates_are_readable_and_source_labels_do_not_take_a_second_line() {
     let (ten,eleven,seventeen)=(date_rect("10"),date_rect("11"),date_rect("17"));
     assert!(eleven.left()-ten.right()>=6.0,"相邻日期需要横向留白：{ten:?} {eleven:?}");
     assert!(seventeen.top()-ten.bottom()>=7.0,"相邻周需要纵向留白：{ten:?} {seventeen:?}");
+    let first_day=crate::calendar::month_grid(h.app.calendar.view.month)[0];
+    let first_cell=h.ctx.read_response(egui::Id::new(("card",true,("calendar-day",first_day)))).unwrap();
+    let previous=h.ctx.read_response(egui::Id::new(("card",true,"nav-l"))).unwrap();
+    assert!(first_cell.interact_rect.left()>previous.interact_rect.right(),"月历首列应给左翻页箭头让出点击空间");
     assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="飞书" || t.galley.text().starts_with("邮件 · "))),"来源应使用标题前的 Logo，详细文字保留在悬停提示中");
 }
 

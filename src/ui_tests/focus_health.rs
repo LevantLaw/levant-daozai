@@ -69,13 +69,14 @@ fn island_position_drag_clamps_to_existing_limits_and_stays_resident(){
         let mut h=H::new();h.app.settings.dock=dock;h.app.settings.island_shape=shape;
         let start=island_drag_header(&mut h,bounds,1.0);
         island_drag_frame(&mut h,bounds,1.0,Some(start),Some(true));
-        let end=if dock.is_side(){Pos2::new(start.x,3000.0)}else{Pos2::new(1855.0,start.y)};
+        let side_x=if dock==crate::model::Dock::Left {0.0}else{1919.0};
+        let end=if dock.is_side(){Pos2::new(side_x,1079.0)}else{Pos2::new(1855.0,start.y)};
         for _ in 0..120{island_drag_frame(&mut h,bounds,1.0,Some(end),None);}
         assert!(!h.app.open,"{dock:?} 拖动期间应保持常驻形态");
         assert!(h.app.progress()<0.01,"拖动期间不应保留展开面板");
         assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="10月28日 周三")),"拖动期间不应显示展开顶栏");
         assert_eq!(h.app.settings.island_offset,crate::model::ISLAND_OFFSET_MAX);
-        let end=if dock.is_side(){Pos2::new(start.x,65.0)}else{Pos2::new(65.0,start.y)};
+        let end=if dock.is_side(){Pos2::new(side_x,65.0)}else{Pos2::new(65.0,start.y)};
         island_drag_frame(&mut h,bounds,1.0,Some(end),None);
         assert_eq!(h.app.settings.island_offset,-crate::model::ISLAND_OFFSET_MAX);
         assert_eq!(h.app.settings.dock,dock);
@@ -87,11 +88,79 @@ fn island_position_drag_clamps_to_existing_limits_and_stays_resident(){
 }
 
 #[test]
+fn bottom_dock_drag_snaps_at_taskbar_top_before_cursor_enters_taskbar() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    use crate::model::Dock;
+    let bounds=crate::os::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+    let work=crate::os::display_layout::Bounds{bottom:968,..bounds};
+    let mut h=H::new();
+    h.app.displays=vec![crate::os::display_layout::Display{id:"primary".into(),label:String::new(),primary:true,bounds,
+        work_top:work.top,work_left:work.left,work_right:work.right,work_bottom:work.bottom,auto_bottom:0,dpi:96}];
+    let start=island_drag_header(&mut h,bounds,1.0);
+    island_drag_frame(&mut h,bounds,1.0,Some(start),Some(true));
+    let end=Pos2::new(1050.0,work.bottom as f32-8.0);
+    island_drag_frame(&mut h,work,1.0,Some(end),None);
+    assert_eq!(h.app.settings.dock,Dock::Bottom);
+    island_drag_frame(&mut h,work,1.0,Some(end),Some(false));
+    assert_eq!(crate::model::Settings::load().dock,Dock::Bottom);
+}
+
+#[test]
+fn island_position_drag_crosses_shared_edge_and_persists_target(){
+    use crate::{os::display_layout::{Bounds,Display},model::{Dock,Settings}};
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let a=Bounds{left:-1920,top:0,right:0,bottom:1080};
+    let b=Bounds{left:0,top:-240,right:2560,bottom:1200};
+    let mut h=H::new();
+    h.app.displays=vec![
+        Display{id:"A".into(),label:"左屏".into(),bounds:a,work_top:a.top,work_left:a.left,work_right:a.right,work_bottom:a.bottom,auto_bottom:0,primary:true,dpi:96},
+        Display{id:"B".into(),label:"右屏".into(),bounds:b,work_top:b.top,work_left:b.left,work_right:b.right,work_bottom:b.bottom,auto_bottom:0,primary:false,dpi:144},
+    ];
+    h.app.settings.display_id="A".into();
+    h.app.settings.save();
+    let start=island_drag_header(&mut h,a,1.0);
+    island_drag_frame(&mut h,a,1.0,Some(start),Some(true));
+    island_drag_frame(&mut h,a,1.0,Some(Pos2::new(1918.0,700.0)),None);
+    island_drag_frame(&mut h,a,1.0,Some(Pos2::new(1924.0,700.0)),None);
+    assert_eq!((h.app.settings.display_id.as_str(),h.app.settings.dock),("A",Dock::Right));
+    island_drag_frame(&mut h,a,1.0,Some(Pos2::new(1960.0,700.0)),None);
+    assert_eq!((h.app.settings.display_id.as_str(),h.app.settings.dock),("B",Dock::Left));
+    assert_eq!(Settings::load().display_id,"A");
+    let offset=h.app.settings.island_offset;
+    let travel=(1440.0/1.5/2.0)-crate::island::layout::dock::SIDE_HALF_EXTENT;
+    assert_eq!(offset,((940.0_f32/1.5-480.0)/travel*100.0).round() as i32,"使用右屏的 DPI 和虚拟桌面原点");
+    let on_b=Pos2::new(40.0/1.5,940.0/1.5);
+    island_drag_frame(&mut h,b,1.5,Some(on_b),None);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::LineSegment{points,stroke}
+        if stroke.width==2.5 && points[0].x==points[1].x && points[0].x<24.0 && stroke.color.a()>0)),
+        "交接后在右屏左边缘画出短亮线");
+    island_drag_frame(&mut h,b,1.5,Some(on_b),Some(false));
+    let saved=Settings::load();
+    assert_eq!((saved.display_id.as_str(),saved.dock,saved.island_offset),("B",Dock::Left,offset));
+    for disconnect in [false,true] {
+        let start=island_drag_header(&mut h,b,1.5);
+        island_drag_frame(&mut h,b,1.5,Some(start),Some(true));
+        island_drag_frame(&mut h,b,1.5,Some(Pos2::new(-4.0,600.0)),None);
+        assert_eq!(h.app.settings.display_id,"B","反向轻微越界仍可贴右屏左侧");
+        island_drag_frame(&mut h,b,1.5,Some(Pos2::new(-80.0,600.0)),None);
+        assert_eq!((h.app.settings.display_id.as_str(),h.app.settings.dock),("A",Dock::Right));
+        if disconnect {
+            h.app.displays.retain(|d|d.id!="A");
+            island_drag_frame(&mut h,b,1.5,Some(on_b),Some(false));
+        }else{
+            h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
+            island_drag_frame(&mut h,b,1.5,Some(on_b),Some(false));
+        }
+        assert_eq!((h.app.settings.display_id.as_str(),h.app.settings.dock,h.app.settings.island_offset),("B",Dock::Left,offset),"取消或拔屏应恢复整组原始位置");
+    }
+}
+
+#[test]
 fn island_position_drag_below_a_top_bar_switches_edges_like_the_bare_screen(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     use crate::model::{Dock,Settings};
     let monitor=crate::os::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
-    let display=crate::os::display_layout::Display{id:"d".into(),label:"d".into(),bounds:monitor,work_top:28,work_left:monitor.left,work_right:monitor.right,primary:true};
+    let display=crate::os::display_layout::Display{id:"d".into(),label:"d".into(),bounds:monitor,work_top:28,work_left:monitor.left,work_right:monitor.right,work_bottom:monitor.bottom,auto_bottom:0,primary:true,dpi:96};
     let bounds=crate::os::display_layout::placement_bounds(&display,Dock::Top,true);
     for to in [Dock::Left,Dock::Right] {
         let mut h=H::new();h.app.settings.save();
@@ -111,7 +180,7 @@ fn island_position_drag_below_a_top_bar_switches_edges_like_the_bare_screen(){
 }
 
 #[test]
-fn island_position_drag_switches_between_all_three_edges_and_saves_on_release(){
+fn island_position_drag_switches_between_all_four_edges_and_saves_on_release(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     use crate::model::{Dock,IslandShape,Settings};
     let bounds=crate::os::display_layout::Bounds{left:-2560,top:-400,right:0,bottom:1040};
@@ -120,7 +189,7 @@ fn island_position_drag_switches_between_all_three_edges_and_saves_on_release(){
         let start=island_drag_header(&mut h,bounds,ppp);
         island_drag_frame(&mut h,bounds,ppp,Some(start),Some(true));
         let size=Vec2::new(2560.0,1440.0)/ppp;
-        let end=match to {Dock::Top=>Pos2::new(size.x*0.6,0.0),Dock::Left=>Pos2::new(0.0,size.y*0.6),Dock::Right=>Pos2::new(size.x,size.y*0.6)};
+        let end=match to {Dock::Bottom=>Pos2::new(size.x*0.6,size.y),Dock::Top=>Pos2::new(size.x*0.6,0.0),Dock::Left=>Pos2::new(0.0,size.y*0.6),Dock::Right=>Pos2::new(size.x,size.y*0.6)};
         for _ in 0..30{island_drag_frame(&mut h,bounds,ppp,Some(end),None);}
         assert_eq!(h.app.settings.dock,to,"{from:?} → {to:?} / {ppp} / {shape:?}");
         assert!(!h.app.open && h.app.progress()<0.01,"切换停靠边后仍应显示常驻形态");

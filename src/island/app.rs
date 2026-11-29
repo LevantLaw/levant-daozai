@@ -34,6 +34,11 @@ pub struct Env {
     pub network: Option<bool>,
     /// 光标位置（与 `frame` 传入的 `win` 同一坐标系）；不在窗口附近时为 None。
     pub cursor: Option<Pos2>,
+    /// Windows 虚拟桌面中的鼠标物理坐标，跨屏时独立于岛体窗口。
+    pub desktop_cursor: Option<(i32,i32)>,
+    pub cancel_position_drag: bool,
+    /// 窗口移开后也能在原生桌面上识别松手。
+    pub primary_down: Option<bool>,
     pub idle_seconds: Option<f64>,
     /// 当前会话是否处于锁屏（Win + L、自动锁屏、唤醒后的登录界面）。
     pub screen_locked: bool,
@@ -161,6 +166,10 @@ impl Phase {
 pub struct App {
     pub opts: Options,
     pub settings: model::Settings,
+    /// 由主程序应用原生截图保护后再保存。
+    pub capture_exclusion_request: Option<bool>,
+    /// 截图和录屏隐藏未能生效时，在设置中显示原因。
+    pub capture_exclusion_error: Option<String>,
     /// 本次运行实际使用兼容渲染（Direct3D 12）；设置里的开关与它不同时提示重启。
     pub render_compat_running: bool,
     pub(crate) todos: crate::todo::TodoList,
@@ -188,6 +197,9 @@ pub struct App {
     pub(crate) drag_glide: Option<anim::Spring>,
     /// 拿起程度 0..1（可略过冲）与速度拉伸量，只影响岛体外形，不影响展开进度。
     pub(crate) drag_lift: anim::Spring,
+    /// 贴近屏幕接缝时画出的短亮线强度；`crossed_at` 是刚跨屏的时刻，用于落位回弹。
+    pub(crate) seam_guide: f32,
+    pub(crate) crossed_at: f64,
     pub(crate) drag_stretch: anim::Spring,
     /// 拖动时是否吸在居中；进入吸附的时刻用于触发扫光和「咔嗒」。
     pub(crate) center_locked: bool,
@@ -394,6 +406,8 @@ impl App {
             opts,
             render_compat_running: settings.render_compat,
             settings,
+            capture_exclusion_request: None,
+            capture_exclusion_error: None,
             todos: crate::todo::TodoList::load(),
             water: crate::health::Water::default(),
             shelf: crate::shelf::Shelf::load(),
@@ -410,6 +424,7 @@ impl App {
             shell_settled_at: 0.0,
             position_drag: None,
             drag_glide: None,
+            seam_guide: 0.0, crossed_at: f64::NEG_INFINITY,
             drag_lift: anim::Spring::new(0.0, LIFT_K.0, LIFT_K.1),
             drag_stretch: anim::Spring::new(0.0, 260.0, 0.6),
             center_locked: false,
@@ -762,7 +777,7 @@ impl App {
         if reveal>0.004 {self.shared_header(&base.faded(reveal),base.origin.x+PW/2.0,1.0,env);}
     }
 
-    pub(crate) fn update_pet(&mut self, env: &Env, cx: f32) {
+    pub(crate) fn update_pet(&mut self, env: &Env, cx: f32, top:f32) {
         let cx=cx+self.resident.position(bar::PET);
         let idle = self.idle_for();
         if self.pet.last_idle >= self.opts.pet_idle && idle < 1.0
@@ -771,7 +786,7 @@ impl App {
         }
         self.pet.last_idle = idle;
         let was_hovered = self.pet.hovered;
-        self.pet.hovered = env.cursor.is_some_and(|p| (p.x-cx).abs() <= BAR_W/2.0+24.0 && (0.0..70.0).contains(&p.y));
+        self.pet.hovered = env.cursor.is_some_and(|p| (p.x-cx).abs() <= BAR_W/2.0+24.0 && (top..top+70.0).contains(&p.y));
         if self.pet.hovered || was_hovered {
             // 悬停时跟随指针；离开后再留半秒把眼神收回，然后停在静态姿势。
             self.pet.anim_until = self.t + 0.4;
@@ -797,7 +812,7 @@ impl App {
         if moving { self.pet.clock += self.dt as f64; }
         let dt = if moving { self.dt } else { 0.0 };
         let gaze = if moving {
-            env.cursor.map(|p| [((p.x-cx)/28.0).clamp(-3.0,3.0), ((p.y-15.0)/40.0).clamp(-1.0,1.5)])
+            env.cursor.map(|p| [((p.x-cx)/28.0).clamp(-3.0,3.0), ((p.y-top-15.0)/40.0).clamp(-1.0,1.5)])
                 .unwrap_or([0.0, 0.0])
         } else { [0.0, 0.0] };
         self.pet.advance(dt, visible);
@@ -904,7 +919,13 @@ impl App {
         if pages.len()<2 { return; }
         // AI 详情子页的按钮和选项占满整行；先返回列表再翻页，也不画分页圆点。
         if self.page==AI_PAGE && self.agent.detail { return; }
-        let arrow_y=if self.page==6||self.page==8||self.page==AI_PAGE||self.page==WINDOWS_PAGE{88.0}else{68.0};
+        // 停靠方式决定箭头的锚点，切页改变面板高度时仍可原地点击。
+        let anchor_y=68.0;
+        let arrow_y=match self.dock() {
+            crate::model::Dock::Top=>anchor_y,
+            crate::model::Dock::Bottom=>c.to_local(c.painter.clip_rect().center_bottom()).y-(STATUS_H-PAGE_RAISE+anchor_y),
+            crate::model::Dock::Left|crate::model::Dock::Right=>anchor_y+(self.expanded_height()-STATUS_H-PH)/2.0,
+        };
         let l = c.hit(8.0, arrow_y-13.0, 26.0, 26.0, "nav-l");
         let r = c.hit(385.0, arrow_y-13.0, 26.0, 26.0, "nav-r");
         let (lh, lp) = c.hover_t(&l);

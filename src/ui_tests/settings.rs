@@ -121,7 +121,7 @@ fn top_bar_modes_preserve_legacy_settings_and_save_the_selected_display_mode(){
     use crate::model::Settings;
     let path=crate::model::config_dir().join("settings.txt");std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let bounds=crate::os::display_layout::Bounds{left:-1920,top:-400,right:0,bottom:680};
-    let display=crate::os::display_layout::Display{id:"test".into(),label:"测试屏".into(),bounds,work_top:-368,work_left:bounds.left,work_right:bounds.right,primary:true};
+    let display=crate::os::display_layout::Display{id:"test".into(),label:"测试屏".into(),bounds,work_top:-368,work_left:bounds.left,work_right:bounds.right,work_bottom:bounds.bottom,auto_bottom:0,primary:true,dpi:96};
     for enabled in [false,true] {
         std::fs::write(&path,format!("avoid_top_bar={}\n",enabled as u8)).unwrap();
         let mut settings=Settings::load();
@@ -392,8 +392,8 @@ fn display_choice_saves_and_keeps_disconnected_selection(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.settings_open=true;h.app.settings_tab=crate::island::extras::SETTINGS_TAB_BODY;h.ctx.set_embed_viewports(false);
     let bounds=crate::os::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
     h.app.displays=vec![
-        crate::os::display_layout::Display{id:"internal".into(),label:"显示器 1 · 主屏".into(),bounds,work_top:0,work_left:bounds.left,work_right:bounds.right,primary:true},
-        crate::os::display_layout::Display{id:r"\\?\DISPLAY#external".into(),label:"显示器 2 · 外接屏".into(),bounds,work_top:0,work_left:bounds.left,work_right:bounds.right,primary:false},
+        crate::os::display_layout::Display{id:"internal".into(),label:"显示器 1 · 主屏".into(),bounds,work_top:0,work_left:bounds.left,work_right:bounds.right,work_bottom:bounds.bottom,auto_bottom:0,primary:true,dpi:96},
+        crate::os::display_layout::Display{id:r"\\?\DISPLAY#external".into(),label:"显示器 2 · 外接屏".into(),bounds,work_top:0,work_left:bounds.left,work_right:bounds.right,work_bottom:bounds.bottom,auto_bottom:0,primary:false,dpi:96},
     ];
     let mut raster=crate::preview_raster::Raster::new(690,560);
     fn frame(h:&mut H,raster:&mut crate::preview_raster::Raster,events:Vec<egui::Event>){

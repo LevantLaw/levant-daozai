@@ -48,12 +48,17 @@ pub fn blur_pieces(shapes: &[GlassShape], ppp: f32) -> Vec<BlurPiece> {
         match shape {
             GlassShape::Docked { rect, dock, flare, flare_h, radius } => {
                 if rect.width() <= 0.0 || rect.height() <= 0.0 { continue; }
-                // 在贴顶坐标系里按刘海拆块，再把每块转到左 / 右边缘（宽高互换）。
+                // 在贴顶坐标系里按刘海拆块，再把每块映射到当前停靠边。
                 let (map, frame) = shape::EdgeMap::of(*rect, *dock);
                 let mut pieces = blur_pieces(&[GlassShape::Notch { rect: frame, flare: *flare, flare_h: *flare_h, radius: *radius }], ppp);
-                let edge = (map.apply(Pos2::ZERO).x * ppp).round();
+                let anchor=map.apply(Pos2::ZERO);
+                let edge = (anchor.x * ppp).round();
                 for p in &mut pieces {
                     let (x, y, w, h) = (p.x, p.y, p.w, p.h);
+                    if *dock==Dock::Bottom {
+                        p.y=(anchor.y*ppp).round()-y-h;
+                        continue;
+                    }
                     *p = BlurPiece { x: if *dock == Dock::Left { edge + y } else { edge - y - h }, y: x, w: h, h: w, radius: p.radius };
                 }
                 out.extend(pieces);

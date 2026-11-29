@@ -20,7 +20,7 @@ fn weather_content_tap_switches_both_ways_with_a_short_transition(){
 #[test]
 fn weather_content_tap_keeps_other_controls_independent(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for (x,y,target) in [(375.0,crate::island::WEATHER_H-7.0,8),(394.0,18.0,8),(398.0,88.0,9),(20.0,88.0,7)] {
+    for (x,y,target) in [(375.0,crate::island::WEATHER_H-7.0,8),(394.0,18.0,8),(398.0,68.0,9),(20.0,68.0,7)] {
         let mut h=H::new();h.app.settings.pet=false;
         h.media=crate::music::NowPlaying{source:"cloudmusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing:true,..Default::default()};
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,..Default::default()});

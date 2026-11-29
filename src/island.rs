@@ -247,8 +247,9 @@ mod blur_piece_tests {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(crate) struct PositionDrag {
+    original_display: String,
+    original_monitor: Option<String>,
     start: Vec2,
     /// 本段拖动的起始偏移（未取整，换边后重置），单位与 `island_offset` 相同。
     offset: f32,

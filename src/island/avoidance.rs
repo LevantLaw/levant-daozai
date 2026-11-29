@@ -1,6 +1,6 @@
 //! 避让设置与正在运行的应用选择。
 use eframe::egui::{self,Color32,Rect,Vec2};
-use crate::{island::extras::{setting_row,setting_row_nested,settings_group_fold_switch},model::{Candidate,Settings,contains_app,same_app}};
+use crate::{island::extras::{setting_row,setting_row_nested,settings_group_fold_switch,settings_hint},model::{Candidate,Settings,contains_app,same_app}};
 use std::sync::mpsc::{self,Receiver};
 
 #[derive(Default)]
@@ -34,9 +34,21 @@ impl Picker {
             ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,name.chars().next().unwrap_or('▦'),crate::visuals::theme::font(17.0,crate::visuals::theme::W::Semibold),ui.visuals().text_color());
         }
     }
-    /// 渲染「避让」卡片：全屏时隐藏，以及带总开关的窗口最大化避让折叠区。
-    pub(crate) fn section(&mut self,ui:&mut egui::Ui,settings:&mut Settings) {
+    /// 渲染「避让」卡片：全屏时隐藏、截图排除，以及带总开关的窗口最大化避让折叠区。
+    /// 返回截图排除的新请求，由外壳应用后回写设置。
+    pub(crate) fn section(&mut self,ui:&mut egui::Ui,settings:&mut Settings,error:Option<&str>)->Option<bool> {
         setting_row(ui,"全屏时隐藏","窗口盖住整块屏幕时整岛隐藏，期间不弹提醒、不抢焦点",&mut settings.hide_fullscreen);
+        ui.separator();
+        #[cfg(windows)] let supported=crate::os::native::Window::capture_exclusion_supported();
+        #[cfg(not(windows))] let supported=false;
+        let mut enabled=settings.exclude_from_capture;
+        ui.add_enabled_ui(supported,|ui|{
+            setting_row(ui,"截图和录屏中隐藏","桌面上照常显示，支持的截图和录屏工具会略过岛仔",&mut enabled);
+        });
+        if let Some(error)=error.or((!supported).then_some("当前系统不支持在截图和录屏中隐藏岛仔。")) {
+            settings_hint(ui,error);
+        }
+        let request=(enabled!=settings.exclude_from_capture).then_some(enabled);
         ui.add_space(6.0);
         ui.separator();
         ui.add_space(2.0);
@@ -61,6 +73,7 @@ impl Picker {
                 });
             });
         if picker{self.open_picker(ui.ctx());}
+        request
     }
     /// 从折叠标题行打开应用选择。
     pub(crate) fn open_picker(&mut self,ctx:&egui::Context) {
