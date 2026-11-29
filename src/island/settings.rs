@@ -1169,7 +1169,7 @@ impl App {
                             ui.horizontal_wrapped(|ui|{
                                 if ui.button("打开本地数据目录").clicked(){self.pending.push(Cmd::Open(crate::model::config_dir()));}
                                 if ui.button("收集诊断").clicked(){
-                                    // 另起 `daozai.exe --collect-diagnostics`：在新窗口里收集，诊断包保存到桌面并自动选中。
+                                    // 另起 `daozai.exe --collect-diagnostics`：收集完成后弹出提示并选中诊断包。
                                     if crate::os::diagnostics_tool::launch().is_err(){self.say("无法启动诊断收集，请从开始菜单打开「收集岛仔诊断」");}
                                 }
                                 if ui.button("原作者发布页").clicked(){self.pending.push(Cmd::OpenUrl(crate::island::updates::UPSTREAM_RELEASES.into()));}

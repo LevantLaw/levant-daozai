@@ -556,7 +556,7 @@ fn volume_hud_drag_maps_pointer_to_percentage(){
     assert!(!h.app.open);
     h.click_notice_badge();
     // 缩短后的系统音量条仍支持点击和拖动。
-    let (x0,y)=if h.app.compact_notices(){(WIN_W/2.0+(h.app.current_width()-44.0)/2.0+8.0+crate::island::HUD_TRACK_X,55.0)}else{(WIN_W/2.0-h.app.current_width()/2.0+h.app.pet_space()+crate::island::HUD_TRACK_X,19.0)};
+    let (x0,y)=if h.app.compact_notices(){(h.notice_button().left()+crate::island::HUD_TRACK_X,55.0)}else{(WIN_W/2.0-h.app.current_width()/2.0+h.app.pet_space()+crate::island::HUD_TRACK_X,19.0)};
     let press=Pos2::new(x0+52.0,y);
     h.cursor=Some(press);h.frame(vec![egui::Event::PointerMoved(press)]);
     h.frame(vec![egui::Event::PointerButton{pos:press,button:egui::PointerButton::Primary,pressed:true,modifiers:Default::default()}]);

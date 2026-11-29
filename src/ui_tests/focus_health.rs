@@ -2,6 +2,25 @@
 use super::*;
 
 #[test]
+fn water_view_transition_keeps_repainting_after_the_click() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.show_page(crate::island::WATER_PAGE);
+    let toggle=H::local(292.0,78.0);
+    h.hover(toggle,2.0);
+    assert!(!h.animating);
+    for target in [1,0] {
+        h.click(toggle);
+        assert_eq!(h.app.water_view,target);
+        assert!(h.animating,"点击松开当帧就应继续安排重绘");
+        for _ in 0..12 {h.frame(vec![]);assert!(h.animating,"没有后续输入时也应持续重绘过渡");}
+        for _ in 0..48 {h.frame(vec![]);}
+        assert!(h.app.water_view_t.settled(1.0));
+        assert!(!h.animating,"过渡结束后应恢复静态刷新");
+    }
+}
+
+#[test]
 fn quality_distinct_reminders_are_queued_instead_of_overwritten() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     let meeting=crate::mail::Meeting{ all_day:false,title:"会议一".into(),start:chrono::Local::now().timestamp()+600,end:None,at:String::new(),uid:"one".into()};

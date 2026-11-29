@@ -97,6 +97,25 @@ fn opaque_surface_gets_a_contour_with_every_skin_and_dock(){
 }
 
 #[test]
+fn blur_follows_its_switch_even_when_compat_rendering_needs_the_contour(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for skin in crate::model::Skin::ALL {for glass_blur in [false,true] {for opaque_surface in [false,true] {
+        let mut h=H::new();h.app.settings.skin=skin;h.app.settings.glass_blur=glass_blur;
+        let size=Vec2::new(WIN_W,WIN_H);
+        let mut blur=None;
+        let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,size)),..Default::default()};
+        let _=h.ctx.run(raw,|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let win=Rect::from_min_size(ui.max_rect().min,size);
+                let out=h.app.frame(ui,win,&Env{opaque_surface,..Default::default()});
+                blur=Some(out.blur);
+            });
+        });
+        assert_eq!(blur,Some(skin.is_glass() && glass_blur),"皮肤={skin:?}，模糊={glass_blur}，兼容渲染={opaque_surface}");
+    }}}
+}
+
+#[test]
 fn top_bar_modes_preserve_legacy_settings_and_save_the_selected_display_mode(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let _h=H::new();
     use crate::model::Settings;
@@ -1085,6 +1104,12 @@ fn settings_gallery(){
             let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(false);
             h.quota_accounts(2);
             h.app.settings.settings_theme=mode;h.app.settings_tab=tab;
+            if tab==6 {
+                h.app.settings.wechat_notifications=true;
+                h.app.settings.wechat_tray_open=true;
+                h.app.settings.wechat_wake_method=crate::model::WechatWakeMethod::Shortcut;
+                h.app.settings.wechat_wake_shortcut="Ctrl+Alt+W".into();
+            }
             let output=std::sync::Arc::new(std::sync::Mutex::new(None));let capture=output.clone();
             egui::Context::set_immediate_viewport_renderer(move|ctx,mut viewport|{
                 let id=viewport.ids.this;

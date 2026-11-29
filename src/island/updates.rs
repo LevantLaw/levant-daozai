@@ -286,7 +286,7 @@ impl State {
 }
 
 /// 只统计岛仔自己的文件（KB）。共享安装文件夹里的其他软件不算在内。
-/// 诊断脚本已内嵌在程序里（`--collect-diagnostics`），安装目录不再附带单独的诊断文件。
+/// 诊断包由程序原生收集（`--collect-diagnostics`），安装目录不再附带单独的诊断文件。
 fn own_files_kb(dir: &std::path::Path) -> u32 {
     let bytes: u64 = ["daozai.exe", "Uninstall.exe", "LICENSE", "THIRD_PARTY_NOTICES.txt"].iter()
         .filter_map(|name| std::fs::metadata(dir.join(name)).ok()).filter(|meta| meta.is_file()).map(|meta| meta.len()).sum();

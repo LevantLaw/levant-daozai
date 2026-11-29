@@ -618,6 +618,50 @@ fn init_winrt()->MediaApartment {MediaApartment(unsafe{windows::Win32::System::C
 #[cfg(not(windows))]
 fn init_winrt() {}
 
+/// 诊断用：列出系统媒体会话的来源、状态与是否带歌名/歌手等，不读取具体内容。
+#[cfg(windows)]
+pub(crate) fn diagnostic_sessions()->Option<Vec<serde_json::Value>> {
+    use windows::Media::{
+        Control::{GlobalSystemMediaTransportControlsSessionManager as Manager,
+            GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status},
+        MediaPlaybackType as Kind,
+    };
+    let _apartment=init_winrt();
+    let manager=media_result(Manager::RequestAsync)?;
+    let sessions=manager.GetSessions().ok()?;
+    Some(sessions.into_iter().map(|session| {
+        let source=session.SourceAppUserModelId().ok().map(|id|id.to_string());
+        let playback=session.GetPlaybackInfo().ok();
+        let status=playback.as_ref().and_then(|info|info.PlaybackStatus().ok())
+            .map(|status|match status {
+                Status::Closed=>"Closed",
+                Status::Opened=>"Opened",
+                Status::Changing=>"Changing",
+                Status::Stopped=>"Stopped",
+                Status::Playing=>"Playing",
+                Status::Paused=>"Paused",
+                _=>"Unknown",
+            });
+        let kind=playback.and_then(|info|info.PlaybackType().ok())
+            .and_then(|kind|kind.Value().ok()).map(|kind|match kind {
+                Kind::Music=>"Music",
+                Kind::Video=>"Video",
+                Kind::Image=>"Image",
+                _=>"Unknown",
+            });
+        let duration=session.GetTimelineProperties().ok()
+            .and_then(|timeline|timeline.EndTime().ok()).is_some_and(|end|end.Duration>0);
+        let properties=media_result(||session.TryGetMediaPropertiesAsync());
+        serde_json::json!({
+            "Source":source,"Status":status,"Type":kind,"HasDuration":duration,
+            "HasTitle":properties.as_ref().and_then(|p|p.Title().ok()).is_some_and(|s|!s.is_empty()),
+            "HasArtist":properties.as_ref().and_then(|p|p.Artist().ok()).is_some_and(|s|!s.is_empty()),
+            "HasAlbum":properties.as_ref().and_then(|p|p.AlbumTitle().ok()).is_some_and(|s|!s.is_empty()),
+            "HasThumbnail":properties.is_some_and(|p|p.Thumbnail().is_ok()),
+        })
+    }).collect())
+}
+
 // 音乐客户端可能重复上报同一播放位置，保留该位置首次采样的时间。
 #[derive(Default)]
 struct PlaybackClock { previous: Option<NowPlaying> }

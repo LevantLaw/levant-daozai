@@ -43,16 +43,16 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [ ] | 资源管理器避让 #333 | 8eaf4ee | `src/island/avoidance.rs`、`src/os/foreground.rs` | 点桌面、资源管理器窗口 |
-| [ ] | 长岛边缘悬停展开误收起 | 2d6424d | `src/island/`、`src/os/native.rs` | 长岛边缘展开/收起 |
-| [ ] | 微信唤起方式切换 | c0d26fd | `src/instant_messaging/wechat.rs`、`src/model.rs`、`src/island/settings.rs` | 托盘/快捷键两种方式 |
-| [ ] | 双周期额度环描边间距 | d6e8da9 | `src/quota/ui.rs` | 双周期额度卡片 |
-| [ ] | 波点曲目编号显示 | 93aec79 | `src/music/players/bodian.rs` | 波点播放歌名/歌手 |
-| [ ] | 输入法组字误保存/误选 | 042f938 | `src/island/settings.rs`、`src/weather/ui.rs` | 组字期间保存、选城市 |
-| [ ] | 喝水图表卡顿 | ed035e7 | `src/health/water.rs`、`src/health/page.rs` | 进度环/柱状图切换 |
-| [ ] | 组件增减居中偏移 | 743b8a3 | `src/island/layout.rs` | 增减岛体组件 |
-| [ ] | 兼容渲染背景模糊开关 | db11a4d | `src/island/app.rs`、`src/os/native.rs` | 兼容渲染开关 |
-| [ ] | 诊断原生归档 | 9b539fe | `src/os/diagnostics_tool.rs`、`src/startup/report.rs` | 生成诊断包 |
+| [x] | 资源管理器避让 #333 | 8eaf4ee | `src/os/foreground.rs` | 桌面表面识别与避让测试通过 |
+| [x] | 长岛边缘悬停展开误收起 | 2d6424d | `src/island/app.rs`、`src/island/frame.rs`、`src/main.rs`、`src/os/native.rs`、`src/ui_tests/island.rs` | `long_island_hover_keeps_open_at_the_original_edge` 通过 |
+| [x] | 微信唤起方式切换 | c0d26fd | `src/instant_messaging/wechat.rs`、`src/instant_messaging/client.rs`、`src/model.rs`、`src/island/settings/reminders.rs` | 设置页与唤起路径测试通过 |
+| [x] | 双周期额度环描边间距 | d6e8da9 | `src/quota/ui.rs` | `quota_double_ring_gap_stays_constant_when_one_ring_is_full_or_empty` 通过 |
+| [x] | 波点曲目编号显示 | 93aec79 | `src/music/players/bodian.rs` | `track_codes_fall_back_to_duration_and_real_song_names` 通过 |
+| [x] | 输入法组字误保存/误选 | 042f938 | `vendor/egui/src/context.rs`、`src/weather/ui.rs`、`src/weather/source_ui.rs`、`src/island/app.rs`、`src/main.rs` | 天气城市与日历/待办编辑器的组字测试通过 |
+| [x] | 喝水图表卡顿 | ed035e7 | `src/island/frame.rs`、`src/main.rs`、`src/ui_tests/focus_health.rs` | `water_view_transition_keeps_repainting_after_the_click` 通过 |
+| [x] | 组件增减居中偏移 | 743b8a3 | `src/island/layout.rs`、`src/island/layout/bar.rs`、`src/island/layout/dock.rs`、`src/island/frame.rs` | 组件增减与未读胶囊居中测试通过 |
+| [x] | 兼容渲染背景模糊开关 | db11a4d | `src/model.rs`、`src/visuals/paint.rs`、`src/island/frame.rs`、`src/os/native.rs`、`src/main.rs` | `blur_follows_its_switch_even_when_compat_rendering_needs_the_contour` 通过 |
+| [x] | 诊断原生归档 | 9b539fe | `src/os/diagnostics_tool.rs`、新增 `src/os/diagnostics_tool/environment.rs`、`src/music/playback.rs`、`Cargo.toml` | 单元测试与 `tests/diagnostics_archive.ps1` 通过；只取原生归档，未取同提交的 ZCode 凭据收紧 |
 
 ## 批次 3：音乐兼容改造
 

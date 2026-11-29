@@ -121,6 +121,24 @@ fn local_calendar_failed_save_keeps_draft_and_does_not_change_events() {
 }
 
 #[test]
+fn editor_ime_confirmation_keeps_calendar_and_task_drafts_open(){
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    for calendar in [false,true] {
+        let mut h=H::new();
+        if calendar {h.app.open_calendar(None);h.app.open_calendar_editor(None);}
+        else {h.app.todos.items.push(crate::todo::TodoItem::new(String::new()));h.app.open_task_dialog(0);}
+        h.hover(H::local(300.0,60.0),1.0);
+        let press=|key|egui::Event::Key{key,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()};
+        h.frame(vec![egui::Event::Ime(egui::ImeEvent::Enabled),press(egui::Key::Escape)]);
+        h.frame(vec![egui::Event::Ime(egui::ImeEvent::Commit("明天10点开会".into())),press(egui::Key::Enter)]);
+        assert!(h.app.is_editing(),"确认候选不能关闭编辑器：日历={calendar}");
+        h.frame(vec![press(egui::Key::Enter)]);
+        if calendar {assert_eq!(h.app.calendar.local[0].event.title,"明天10点开会");}
+        else {assert_eq!(h.app.todos.items[0].text,"明天10点开会");}
+    }
+}
+
+#[test]
 #[ignore="按需测量 ICS 导入后日历页的绘制耗时"]
 fn imported_ics_calendar_frame_cost() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
@@ -810,7 +828,7 @@ fn full_notifications_return_when_island_lyrics_are_not_visible(){
 }
 
 #[test]
-fn lyric_notifications_extend_right_and_keep_the_lyrics_in_place(){
+fn lyric_notifications_expand_about_the_dock_center(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let text=|h:&H,label:&str|h.shapes.iter().find_map(|s|match &s.shape{egui::Shape::Text(t)if t.galley.text()==label&&t.opacity_factor>0.9&&s.clip_rect.contains(t.visual_bounding_rect().center())=>Some(t.visual_bounding_rect()),_=>None}).unwrap_or_else(||panic!("应保留可见内容：{label}"));
         let mut h=H::new();h.app.settings.pet=true;h.app.settings.island_lyrics=true;h.power=(Some(75),false);
@@ -819,9 +837,15 @@ fn lyric_notifications_extend_right_and_keep_the_lyrics_in_place(){
         for _ in 0..90{h.frame(vec![]);}
         let label="晚风吹过了山岗";let original=text(&h,label);let right=WIN_W/2.0+h.app.current_width()/2.0;
         h.app.alert("大写锁定","已开启",5,false);
-        for _ in 0..60{h.frame(vec![]);assert!(text(&h,label).center().distance(original.center())<0.2,"提示不能挤动或替换原内容");}
+        for _ in 0..60 {
+            h.frame(vec![]);
+            let extra=h.app.current_width()-h.app.w.pos;
+            let shift=if extra>8.5 {extra/2.0}else{0.0};
+            assert!((text(&h,label).center().x-original.center().x+shift).abs()<0.6,"歌词应随主内容让出一半提示宽度");
+        }
         assert!((h.app.current_width()-(right-WIN_W/2.0)*2.0-44.0).abs()<1.0,"通知图标占用 44 点宽度");
         assert!(h.region.right()<right+64.0);assert!(!h.app.open);
+        assert!((h.notice_button().right()-right-22.0).abs()<1.0);
         h.t+=3.0;for _ in 0..100{h.frame(vec![]);}
         assert!(text(&h,label).center().distance(original.center())<0.2);
 }

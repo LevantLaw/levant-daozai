@@ -116,10 +116,14 @@ pub struct FrameOut {
     pub region: Rect,
     /// 毛玻璃 + 系统模糊时，替代 `region` 的贴合轮廓；其余情况为 None。
     pub glass: Option<Vec<GlassShape>>,
+    /// 是否在 glass 轮廓下方显示系统模糊；兼容渲染只借轮廓裁剪时为 false。
+    pub blur: bool,
     /// 鼠标命中区（相对 `win` 左上角），区域外点击穿透到下层窗口。
     pub hit: Rect,
     /// 切到较矮页面时，原页边缘临时保留的续滚范围，不参与绘制或点击命中。
     pub page_scroll_area: Option<Rect>,
+    /// 光标停在原触发区的岛外部分时，由原生监视线程检测移动。
+    pub watch_outside_hover: bool,
     /// 极简细条只感应悬停，鼠标点击交给下面的应用。
     pub click_through: bool,
     pub notice_hit: Option<Rect>,
@@ -133,6 +137,8 @@ pub struct FrameOut {
     pub animating: bool,
     /// 当前帧正在绘制翻页过渡。
     pub page_transition: bool,
+    /// 喝水页的百分比环和柱状图正在切换。
+    pub water_view_transition: bool,
     pub repaint_after: std::time::Duration,
     pub cmds: Vec<Cmd>,
 }
@@ -172,6 +178,8 @@ pub struct App {
     pub(crate) shell_settled_at: f64,
     pub(crate) hover_since: Option<f64>,
     pub(crate) leave_since: Option<f64>,
+    /// 本次展开前的悬停范围，以画布中心为原点。
+    pub(crate) hover_open_area: Option<Rect>,
     /// 前台切换导致的强制收起：光标离开前不再自动展开。
     pub hover_lock: bool,
     pub(crate) reveal: f32,
@@ -249,8 +257,6 @@ pub struct App {
     pub(crate) editing: Option<usize>,
     pub(crate) buf: String,
     pub(crate) todo_input_focused: bool,
-    pub(crate) todo_ime_active: bool,
-    pub(crate) todo_ime_frame: bool,
     pub(crate) todo_pop: Spring,
 
     // 音乐
@@ -396,6 +402,7 @@ impl App {
             open: false,
             hover_since: None,
             leave_since: None,
+            hover_open_area: None,
             hover_lock: false,
             reveal: 0.0,
             open_at: -10.0,
@@ -451,8 +458,6 @@ impl App {
             reset_spin: Spring::new(0.0, 160.0, 0.82),
             adding: false,
             todo_input_focused: false,
-            todo_ime_active: false,
-            todo_ime_frame: false,
             editing: None,
             buf: String::new(),
             todo_pop: Spring::new(0.0, 500.0, 0.45),
@@ -581,24 +586,10 @@ impl App {
         self.adding || self.editing.is_some() || self.todo_choosing || self.task_dialog.is_some() || self.calendar.draft.is_some() || self.settings_editing || self.agent.free_focus
     }
 
-    pub fn filter_todo_input(&mut self,input:&mut egui::RawInput) {
-        self.todo_ime_frame=false;
-        if !self.adding && self.editing.is_none(){self.todo_ime_active=false;return;}
-        self.todo_ime_frame=self.todo_ime_active || input.events.iter().any(|event|matches!(event,egui::Event::Ime(egui::ImeEvent::Enabled|egui::ImeEvent::Preedit(_)|egui::ImeEvent::Commit(_))));
-        for event in &input.events {
-            match event {
-                egui::Event::Ime(egui::ImeEvent::Enabled|egui::ImeEvent::Preedit(_))=>self.todo_ime_active=true,
-                egui::Event::Ime(egui::ImeEvent::Commit(_)|egui::ImeEvent::Disabled)=>self.todo_ime_active=false,
-                _=>{},
-            }
-        }
-        // 首帧和结束帧的按键、失焦仍属于组合输入，不能透传给待办编辑。
-        if self.todo_ime_frame {input.events.retain(|event|!matches!(event,egui::Event::Key{key:egui::Key::Backspace|egui::Key::Delete|egui::Key::Enter|egui::Key::Escape|egui::Key::ArrowLeft|egui::Key::ArrowRight|egui::Key::ArrowUp|egui::Key::ArrowDown,..}));}
-    }
-
-    pub fn foreground_changed(&mut self) {
-        if self.todo_ime_frame {return;}
+    pub fn foreground_changed(&mut self,ctx:&egui::Context) {
+        if ctx.viewport(|viewport|viewport.ime_owns_keys) {return;}
         self.hover_lock=true;
+        self.hover_open_area=None;
         if self.adding && self.buf.trim().is_empty(){self.cancel_edit();}
     }
 
@@ -611,8 +602,6 @@ impl App {
         self.calendar.draft=None;
         self.buf.clear();
         self.todo_input_focused=false;
-        self.todo_ime_active=false;
-        self.todo_ime_frame=false;
         self.agent.free.clear();
         self.agent.free_focus=false;
     }
@@ -622,7 +611,7 @@ impl App {
         // 展开后右侧留给勿扰和设置；状态行在剩余宽度内居中，组件多时整体等比缩小而不是溢出。
         let tail=smoothstep(0.70,0.98,p);
         let tail_w=bar::TAIL_W*tail;
-        let available=lerp(WIN_W-32.0,PW-16.0,p)-tail_w;
+        let available=lerp(self.resident_limit(),PW-16.0,p)-tail_w;
         let fit=(available/self.resident.target.width).min(1.0);
         let row_cx=local_cx-tail_w/2.0;
         let fitted=base.scaled(row_cx,15.0,fit);
@@ -1052,7 +1041,7 @@ impl App {
         let first_focus=!self.todo_input_focused;
         self.buf=buf;
         let lost_window=ui.input(|i|i.events.iter().any(|event|matches!(event,egui::Event::WindowFocused(false))));
-        if !first_focus && !self.todo_ime_frame && self.adding && self.buf.trim().is_empty() && (resp.clicked_elsewhere() || lost_window) {
+        if !first_focus && !ui.ctx().viewport(|viewport|viewport.ime_owns_keys) && self.adding && self.buf.trim().is_empty() && (resp.clicked_elsewhere() || lost_window) {
             resp.surrender_focus();
             self.cancel_edit();
             return;

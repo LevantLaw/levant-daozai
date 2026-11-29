@@ -123,7 +123,7 @@ fn todo_ime_focus_change_preserves_empty_draft(){
     assert!(h.app.adding,"输入法候选窗口造成的失焦不能取消空白待办");
     assert!(h.app.open);
     assert!(!h.cmds.iter().any(|cmd|matches!(cmd,crate::island::Cmd::Focus)),"不能和输入法窗口反复争抢焦点");
-    h.app.foreground_changed();h.frame(vec![]);
+    h.app.foreground_changed(&h.ctx);h.frame(vec![]);
     assert!(h.app.adding,"输入法组合输入期间的前台切换应保留草稿");
     h.frame(vec![egui::Event::WindowFocused(true),egui::Event::Ime(egui::ImeEvent::Preedit("zhong".into()))]);
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Commit("中文".into())),egui::Event::Ime(egui::ImeEvent::Disabled)]);
@@ -152,7 +152,7 @@ fn todo_ime_candidate_closing_does_not_discard_the_empty_draft(){
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Enabled)]);
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Disabled),egui::Event::WindowFocused(false)]);
     assert!(h.app.adding,"关闭输入法候选窗口的同一帧不能取消空白草稿");
-    h.frame(vec![egui::Event::WindowFocused(true)]);h.app.foreground_changed();h.frame(vec![]);
+    h.frame(vec![egui::Event::WindowFocused(true)]);h.app.foreground_changed(&h.ctx);h.frame(vec![]);
     assert!(!h.app.adding,"之后真正切换应用时仍应取消空白草稿");
 }
 
@@ -208,7 +208,7 @@ fn switching_apps_cancels_only_empty_new_todos(){
     for text in ["","   ","保留未提交的内容"]{
         let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
         if !text.is_empty(){h.frame(vec![egui::Event::Text(text.into())]);}
-        h.cmds.clear();h.app.foreground_changed();h.frame(vec![]);
+        h.cmds.clear();h.app.foreground_changed(&h.ctx);h.frame(vec![]);
         assert_eq!(h.app.adding,!text.trim().is_empty());
         assert_eq!(h.app.buf,if text.trim().is_empty(){""}else{text});
         assert!(h.app.todos.items.is_empty());

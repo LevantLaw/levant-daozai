@@ -138,6 +138,14 @@ unsafe fn log_maximized_exclusion(hwnd: HWND, window: RECT, monitor: RECT) {
     crate::support::resources::append_log(&crate::model::config_dir().join("diagnostics"), "fullscreen.log", &line);
 }
 
+unsafe fn is_shell_surface(hwnd:HWND)->bool {
+    if hwnd==GetShellWindow(){return true;}
+    let mut class=[0u16;64];
+    let len=GetClassNameW(hwnd,&mut class).max(0) as usize;
+    ["Progman","WorkerW","Shell_TrayWnd"].iter()
+        .any(|name|class[..len].iter().copied().eq(name.encode_utf16()))
+}
+
 pub fn fullscreen() -> Option<crate::os::display_layout::Bounds> {
     use std::sync::Mutex;
     // 上一次判定为全屏的窗口：前台切到它的附属窗口时沿用（见 `keeps_fullscreen`）。
@@ -153,10 +161,7 @@ pub fn fullscreen() -> Option<crate::os::display_layout::Bounds> {
                 return None;
             }
             // 桌面与资源管理器桌面窗口不能当成全屏游戏。
-            let mut cls = [0u16; 64];
-            let n = GetClassNameW(hwnd, &mut cls);
-            let cls = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
-            if matches!(cls.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
+            if is_shell_surface(hwnd) {
                 *last = None;
                 return None;
             }
@@ -342,7 +347,7 @@ unsafe fn unique_main_window(pid:u32)->Option<HWND> {
     unsafe extern "system" fn visit(hwnd:HWND,param:LPARAM)->BOOL {
         let search=&mut *(param.0 as *mut Search);
         let mut pid=0;GetWindowThreadProcessId(hwnd,Some(&mut pid));
-        if pid==search.pid && foreground_info(hwnd).app_window && visible_avoidance_rect(hwnd).is_some() {
+        if pid==search.pid && !is_shell_surface(hwnd) && foreground_info(hwnd).app_window && visible_avoidance_rect(hwnd).is_some() {
             if search.main.is_some(){search.main=None;return BOOL(0);}
             search.main=Some(hwnd);
         }
@@ -354,7 +359,10 @@ unsafe fn unique_main_window(pid:u32)->Option<HWND> {
 }
 
 unsafe fn avoidance_for_window(foreground:HWND,island:HWND,pid:u32,settings:&crate::model::Settings,work:RECT,last:&std::cell::Cell<Option<(HWND,u32)>>)->Option<bool> {
-    if !settings.browser_minimal || IsIconic(GetAncestor(foreground,GA_ROOTOWNER)).as_bool(){return Some(false);}
+    if !settings.browser_minimal{return Some(false);}
+    // 桌面和文件夹窗口可以同属 explorer.exe，切到桌面时结束避让。
+    if is_shell_surface(foreground){last.set(None);return Some(false);}
+    if IsIconic(GetAncestor(foreground,GA_ROOTOWNER)).as_bool(){return Some(false);}
     let Some(rect)=visible_avoidance_rect(foreground) else{return Some(false)};
     let mut island_rect=RECT::default();GetWindowRect(island,&mut island_rect).ok()?;
     let overlaps=|rect|browser_overlaps_island(rect,island_rect,settings.dock);
@@ -372,6 +380,7 @@ unsafe fn avoidance_for_window(foreground:HWND,island:HWND,pid:u32,settings:&cra
     let listed=|p:&str|crate::model::contains_app(&settings.avoid_apps,p);
     let mut parent=owner;
     while let Some(hwnd)=parent {
+        if is_shell_surface(hwnd){break;}
         if IsIconic(hwnd).as_bool(){return Some(false);}
         if visible_avoidance_rect(hwnd).is_some_and(covers) {
             let mut owner_pid=0;GetWindowThreadProcessId(hwnd,Some(&mut owner_pid));
@@ -398,6 +407,24 @@ unsafe fn avoidance_for_window(foreground:HWND,island:HWND,pid:u32,settings:&cra
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_surfaces_are_distinguished_from_normal_windows(){
+        use windows::Win32::Foundation::{LPARAM,LRESULT,WPARAM};
+        unsafe extern "system" fn proc(h:HWND,m:u32,w:WPARAM,l:LPARAM)->LRESULT {DefWindowProcW(h,m,w,l)}
+        unsafe {
+            let class=windows::core::w!("WorkerW");
+            let instance=windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap().into();
+            let wc=WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()};
+            assert_ne!(RegisterClassW(&wc),0);
+            let shell=CreateWindowExW(WS_EX_TOOLWINDOW,class,windows::core::w!(""),WS_POPUP,0,0,10,10,None,None,instance,None).unwrap();
+            let normal=CreateWindowExW(WS_EX_TOOLWINDOW,windows::core::w!("STATIC"),windows::core::w!(""),WS_POPUP,0,0,10,10,None,None,instance,None).unwrap();
+            let shell_surface=is_shell_surface(shell);
+            let normal_surface=is_shell_surface(normal);
+            DestroyWindow(shell).unwrap();DestroyWindow(normal).unwrap();UnregisterClassW(class,instance).unwrap();
+            assert!(shell_surface,"WorkerW 是桌面表面");
+            assert!(!normal_surface,"普通窗口不是桌面表面");
+        }
+    }
     #[test]
     fn browser_minimal_recognizes_browsers_without_matching_electron_apps(){
         for name in ["chrome.exe","MSEDGE.EXE","firefox.exe","brave.exe","zen.exe","QQBrowser.exe","quark.exe","Quark.exe","QUARK.EXE"] {
@@ -448,7 +475,7 @@ pub(crate) fn avoidance_windows()->std::result::Result<Vec<crate::model::Candida
         let _=windows::Win32::Graphics::Dwm::DwmGetWindowAttribute(hwnd,windows::Win32::Graphics::Dwm::DWMWA_CLOAKED,(&mut cloaked as *mut u32).cast(),4);
         if cloaked!=0{return BOOL(1);}
         let mut title=[0u16;1024];let len=GetWindowTextW(hwnd,&mut title);
-        if len==0{return BOOL(1);}
+        if len==0 || is_shell_surface(hwnd){return BOOL(1);}
         let mut pid=0;GetWindowThreadProcessId(hwnd,Some(&mut pid));
         if pid==GetCurrentProcessId(){return BOOL(1);}
         let Some(path)=process_image_path(pid) else{return BOOL(1)};

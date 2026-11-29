@@ -13,6 +13,63 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WechatWakeMethod {
+    #[default]
+    Tray,
+    Shortcut,
+}
+
+impl WechatWakeMethod {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Tray => "tray",
+            Self::Shortcut => "shortcut",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        if value == "shortcut" { Self::Shortcut } else { Self::Tray }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WechatWakeShortcut {
+    pub(crate) modifiers: u8,
+    pub(crate) key: u16,
+}
+
+impl WechatWakeShortcut {
+    pub(crate) const ALT: u8 = 1;
+    pub(crate) const CTRL: u8 = 2;
+    pub(crate) const SHIFT: u8 = 4;
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        let mut parts = value.split(['+', '＋']).map(str::trim);
+        let key = parts.next_back()?.to_ascii_uppercase();
+        let key = match key.as_bytes() {
+            [key @ (b'A'..=b'Z' | b'0'..=b'9')] => u16::from(*key),
+            _ => 0x6f + key.strip_prefix('F')?.parse::<u16>().ok().filter(|key| (1..=12).contains(key))?,
+        };
+        let mut modifiers = 0;
+        for part in parts {
+            let modifier = match part.to_ascii_lowercase().as_str() {
+                "alt" => Self::ALT,
+                "ctrl" | "control" => Self::CTRL,
+                "shift" => Self::SHIFT,
+                _ => return None,
+            };
+            if modifiers & modifier != 0 {
+                return None;
+            }
+            modifiers |= modifier;
+        }
+        // Alt+F4 由 Windows 用来关闭当前窗口。
+        (modifiers != 0 && !(modifiers & Self::ALT != 0 && key == 0x73))
+            .then_some(Self { modifiers, key })
+    }
+}
+
 fn env_dir(key: &str) -> PathBuf {
     PathBuf::from(std::env::var(key).unwrap_or_else(|_| ".".into()))
 }
@@ -334,8 +391,10 @@ pub struct Settings {
     pub wecom_notifications:bool,
     pub feishu_notifications:bool,
     pub dingtalk_notifications:bool,
-    /// 微信缩在托盘时，点提醒通过系统托盘按钮唤起微信（默认关闭）。
+    /// 微信缩在托盘时，点提醒可唤起微信（默认关闭）。
     pub wechat_tray_open:bool,
+    pub wechat_wake_method: WechatWakeMethod,
+    pub wechat_wake_shortcut: String,
     /// QQ 的 Windows 通知提醒；需要先连接 Windows 通知监听。
     pub qq_notifications:bool,
     pub notification_preview:bool,
@@ -398,7 +457,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 12], page_order: [0,1,2,3,11,4,5,6,7,8,9,10], show_clock: true, show_battery: true, show_weather: true, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code: true, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 12], page_order: [0,1,2,3,11,4,5,6,7,8,9,10], show_clock: true, show_battery: true, show_weather: true, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code: true, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -534,6 +593,8 @@ impl Settings {
                 "feishu_notifications" => s.feishu_notifications=v=="1",
                 "dingtalk_notifications" => s.dingtalk_notifications=v=="1",
                 "wechat_tray_open" => s.wechat_tray_open=v=="1",
+                "wechat_wake_method" => s.wechat_wake_method = WechatWakeMethod::parse(&v),
+                "wechat_wake_shortcut" => s.wechat_wake_shortcut = v,
                 "qq_notifications" => s.qq_notifications=v!="0",
                 "notification_preview" => s.notification_preview=v=="1",
                 // 旧版总开关：四类系统提醒一起开关。
@@ -649,6 +710,8 @@ impl Settings {
                 ("feishu_notifications".into(),(self.feishu_notifications as u8).to_string()),
                 ("dingtalk_notifications".into(),(self.dingtalk_notifications as u8).to_string()),
                 ("wechat_tray_open".into(),(self.wechat_tray_open as u8).to_string()),
+                ("wechat_wake_method".into(),self.wechat_wake_method.key().into()),
+                ("wechat_wake_shortcut".into(),self.wechat_wake_shortcut.chars().filter(|c| !c.is_control()).collect()),
                 ("qq_notifications".into(),(self.qq_notifications as u8).to_string()),
                 ("notification_preview".into(),(self.notification_preview as u8).to_string()),
                 ("hud_volume".into(), (self.hud_volume as u8).to_string()),
@@ -733,6 +796,51 @@ mod tests {
         assert_eq!((s.skin, s.glass_blur, s.island_scale(), s.island_offset_ratio()), (Skin::Classic, true, 1.0, 0.0));
         s.island_size = 125; s.island_offset = -250;
         assert_eq!((s.island_scale(), s.island_offset_ratio()), (1.25, -1.0));
+    }
+
+    #[test]
+    fn wechat_wake_shortcut_validates_the_whole_combination() {
+        let shortcut = WechatWakeShortcut::parse(" ctrl ＋ Alt + w ").unwrap();
+        assert_eq!(shortcut.modifiers, WechatWakeShortcut::CTRL | WechatWakeShortcut::ALT);
+        assert_eq!(shortcut.key, u16::from(b'W'));
+        assert_eq!(WechatWakeShortcut::parse("Shift+F1").unwrap().key, 0x70);
+        for invalid in ["", "W", "Ctrl+Ctrl+W", "Ctrl++W", "Alt+F4", "Win+W", "Alt+F13"] {
+            assert!(WechatWakeShortcut::parse(invalid).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn wechat_wake_method_preserves_existing_tray_preference() {
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("daozai-wechat-wake-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let previous = std::env::var_os("DAOZAI_DATA_DIR");
+        std::env::set_var("DAOZAI_DATA_DIR", &dir);
+
+        fs::write(&path, "wechat_tray_open=0\n").unwrap();
+        let legacy_off = Settings::load();
+        fs::write(&path, "wechat_tray_open=1\n").unwrap();
+        let mut settings = Settings::load();
+        let legacy_on = settings.wechat_tray_open && settings.wechat_wake_method == WechatWakeMethod::Tray;
+        settings.wechat_wake_method = WechatWakeMethod::Shortcut;
+        settings.wechat_wake_shortcut = "Ctrl+Alt+W".into();
+        settings.save();
+        let reloaded = Settings::load();
+
+        if let Some(previous) = previous {
+            std::env::set_var("DAOZAI_DATA_DIR", previous);
+        } else {
+            std::env::remove_var("DAOZAI_DATA_DIR");
+        }
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+
+        assert!(!legacy_off.wechat_tray_open);
+        assert_eq!(legacy_off.wechat_wake_method, WechatWakeMethod::Tray);
+        assert!(legacy_on && reloaded.wechat_tray_open);
+        assert_eq!(reloaded.wechat_wake_method, WechatWakeMethod::Shortcut);
+        assert_eq!(reloaded.wechat_wake_shortcut, "Ctrl+Alt+W");
     }
 
     #[test]

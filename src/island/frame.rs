@@ -92,13 +92,15 @@ impl App {
                 if gap<bar::GAP {layout=build_layout(gap);}
             }
         }
-        self.resident.step(layout,dt,ctx.style().animation_time>0.0&&bar::animations_enabled());
+        let centered=!self.island_lyrics_active() && (self.notice.is_none() || self.open);
+        self.resident.step(layout,dt,ctx.style().animation_time>0.0&&bar::animations_enabled(),centered);
         if self.opts.fetch_lyrics {
             self.poll_lyrics();
         }
         self.update_island_lyric_layout(&ctx);
 
-        let cx = win.center().x;
+        let (offset,badge,notice)=self.bar_parts(win,self.island_rect(win,self.w.pos,self.h.pos));
+        let cx=win.center().x+offset.x;
         // 胶囊皮肤悬浮在屏幕顶边下方。
         let pill = self.settings.island_shape==model::IslandShape::Pill;
         let top = win.top() + if pill { PILL_GAP } else { 0.0 };
@@ -132,16 +134,23 @@ impl App {
 
         // ---------- 输入：悬停 ----------
         let p_prev = self.progress();
-        let hit = if side {self.side_hit_rect(win,p_prev)} else {self.hit_rect(cx, top, p_prev)};
+        let hit = if side {self.side_hit_rect(win,p_prev).translate(offset)} else {self.hit_rect(cx, top, p_prev)};
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
         let inside = env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
+        let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
+        if !can_keep_hover || !self.open && !self.hover_lock {
+            self.hover_open_area = None;
+        }
+        let cursor_from_center = env.cursor.map(|c| c - win.center().to_vec2());
+        let opening_area_hovered = self.hover_open_area.zip(cursor_from_center)
+            .is_some_and(|(area, cursor)| area.contains(cursor));
         self.page_scroll_area=self.page_scroll_area.filter(|area|self.open && !self.hover_lock
             && !env.fullscreen_hidden && !env.screen_locked && env.cursor.is_some_and(|c|area.contains(c))
             && !ctx.input(|i|i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)));
         let page_hover=inside || self.page_scroll_area.is_some();
-        let on_notice=env.cursor.is_some_and(|c|self.messenger_badge_rect(win,self.island_rect(win,self.w.pos,self.h.pos)).is_some_and(|r|r.contains(c)) || self.notice_rect(cx,top).is_some_and(|r|r.contains(c))||self.notice_details_rect(cx,top).is_some_and(|r|r.contains(c)));
-        if !inside {
+        let on_notice=env.cursor.is_some_and(|c|badge.is_some_and(|r|r.contains(c)) || notice.is_some_and(|r|r.contains(c))||self.notice_details_rect(notice).is_some_and(|r|r.contains(c)));
+        if !inside && !opening_area_hovered {
             self.hover_lock = false;
         }
         if env.cursor != self.last_cursor || ctx.input(|i| !i.events.is_empty()) {
@@ -163,7 +172,7 @@ impl App {
                 self.wheel_delta=0.0;
                 self.navigate_page(right);
             } else if scroll!=0.0 {
-                let cursor=env.cursor.unwrap()-self.content_origin(win).to_vec2();
+                let cursor=env.cursor.unwrap()-(self.content_origin(win)+offset).to_vec2();
                 let mail_reading=inside && self.page==5 && self.mail.open_uid.is_some();
                 let mail_list=self.page==5 && !self.mail.accounts.is_empty() && self.mail.open_uid.is_none() && self.mail_list_bounds().contains(cursor);
                 let music_volume=self.page==0 && (Rect::from_min_max(Pos2::new(354.0,106.0),Pos2::new(380.0,130.0)).contains(cursor)
@@ -221,8 +230,18 @@ impl App {
             }
         } else {self.wheel_delta=0.0;}
         let volume_dragging=self.music_volume_open && ctx.is_being_dragged(egui::Id::new(("card-drag",true,"m-volume-track")));
-        let want = (page_hover && !self.hover_lock && (self.compact_notices()||self.notice.is_none()||self.open)) || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || volume_dragging || (self.is_editing() && self.open) || self.agent_waiting_pinned();
+        if opening_area_hovered && !page_hover && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.hover_lock = true;
+        }
+        let hover_wants_open = (page_hover || self.open && opening_area_hovered) && !self.hover_lock
+            && (self.compact_notices() || self.notice.is_none() || self.open);
+        let want = hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || volume_dragging || (self.is_editing() && self.open) || self.agent_waiting_pinned();
+        let was_open = self.open;
         self.morph(want, inside, env.t, dt);
+        // 长条收窄后仍认原来的悬停位置，实际点击和滚轮继续按展开面板命中。
+        if can_keep_hover && !was_open && self.open && hover_wants_open && !self.drag_hot {
+            self.hover_open_area = Some(hit.translate(-win.center().to_vec2()));
+        }
         let shell_moving = self.shell_moving();
         if shell_moving { self.shell_settled_at = self.t; }
         let shell_edge = if shell_moving { 0.0 } else { smoothstep(0.0, 0.20, (self.t - self.shell_settled_at) as f32) };
@@ -237,13 +256,14 @@ impl App {
         let (max_w, max_h) = if side {(crate::island::layout::dock::SIDE_W, crate::island::layout::dock::SIDE_H)} else {(WIN_W, WIN_H)};
         let (w, h) = ((self.w.pos * sx).min((max_w - 24.0).max(self.w.pos)), (self.h.pos * sy).min((max_h - 24.0).max(self.h.pos)));
         let panel = self.island_rect(win, w, h);
-        let messenger_rect=self.messenger_badge_rect(win,panel);
+        let (offset,messenger_rect,notice_rect)=self.bar_parts(win,panel);
+        let panel=panel.translate(offset);
+        let cx=panel.center().x;
         let appear=self.messenger_appear();
         let outside_badge=messenger_rect.filter(|_|appear>0.02);
         let pc = anim::clamp01(p);
         let painter = ui.painter_at(ui.max_rect().expand(40.0));
         let feather = 1.0 / ctx.pixels_per_point();
-        let notice_rect=self.notice_rect(cx,top);
         let notice_shape=notice_rect.map(|r|Rect::from_min_max(Pos2::new(r.left()-36.0,r.top()),r.max));
         let body=messenger_rect.filter(|_|outside_badge.is_none()).map_or(panel,|badge|panel.union(badge));
         let body=notice_shape.map_or(body,|notice|body.union(notice));
@@ -295,7 +315,7 @@ impl App {
         // 内容只随形体「揭开」：不缩放，按面板裁剪；淡入由时间驱动，不跟尺寸走。
         let reveal = self.content_reveal();
         self.reveal = reveal;
-        let origin = self.content_origin(win);
+        let origin = self.content_origin(win)+offset;
         let clip = panel.intersect(win);
         let base = Card::new(ui, origin, clip);
         let status_base = Card::new(ui, panel.min, clip);
@@ -364,7 +384,7 @@ impl App {
             }
             keep_colors.push((from,crate::visuals::skin_paint::shape_count(&ctx,layer)));
         }
-        let notice_details=self.notice_details_rect(cx,top);
+        let notice_details=self.notice_details_rect(notice_rect);
         if let Some(rect)=notice_details {
             let radius=if self.hud_notice.as_ref().is_some_and(|a|a.meeting.is_some()){14.0}else{10.0};
             let from=crate::visuals::skin_paint::shape_count(&ctx,layer);
@@ -381,7 +401,7 @@ impl App {
         if pet_alpha>0.004 && !minimal_pill {
             let y=(h.min(self.base_size().1)-BAR_H).max(0.0)/2.0;
             // 吉祥物跟随皮肤换色：浅色底上变成深色版本，保持清晰。
-            let available=lerp(WIN_W-32.0,PW-16.0,p)-tail_w;
+            let available=lerp(self.resident_limit(),PW-16.0,p)-tail_w;
             let fit=if self.island_lyrics_active()||self.notice.is_some(){1.0}else{(available/self.resident.target.width).min(1.0)};
             let local_cx=cx-panel.min.x-tail_w/2.0;
             self.pet.draw(&status_base.scaled(local_cx,15.0,fit).shifted(0.0,y).faded(pet_alpha),local_cx+self.resident.position(bar::PET),self.pet.clock,self.skin_palette());
@@ -472,7 +492,10 @@ impl App {
             shapes
         });
         self.update_position_drag(&ctx,env,dt);
-        let transitioning = self.position_drag.is_some() || self.drag_glide.is_some() || !self.drag_lift.settled(1.0) || !self.drag_stretch.settled(1.0) || !self.w.settled(PW)
+        let water_view_transition = self.open && self.page == WATER_PAGE && self.subpage.is_none() && !self.sit_mode
+            // 点击在本帧推进弹簧之后处理，先识别尚未同步的目标。
+            && (self.water_view_t.target != self.water_view as f32 || !self.water_view_t.settled(1.0));
+        let transitioning = water_view_transition || self.position_drag.is_some() || self.drag_glide.is_some() || !self.drag_lift.settled(1.0) || !self.drag_stretch.settled(1.0) || !self.w.settled(PW)
             || self.center_guide>0.002 || self.center_lock_a>0.002 || self.t-self.center_lock_at<CENTER_SWEEP
             || !self.h.settled(self.expanded_height())
             || self.page_e() < 0.7
@@ -503,7 +526,7 @@ impl App {
         // 交互形变保持 60 帧，媒体 30 帧；吉祥物只在悬停/事件时动，空闲停在静态姿势。
         let repaint_after=std::time::Duration::from_secs_f64(if transitioning{1.0/60.0}else if ambient{1.0/30.0}else if pet_moving{0.1}else{1.0});
         cmds.append(&mut self.pending);
-        let next_hit=if side {self.side_hit_rect(win,self.progress())} else {self.hit_rect(cx,top,self.progress())};
+        let next_hit=if side {self.side_hit_rect(win,self.progress()).translate(offset)} else {self.hit_rect(cx,top,self.progress())};
         if page_before!=self.page && self.open {
             let previous=self.page_scroll_area.map_or(hit,|area|hit.union(area));
             // 保留缩短一侧原有的整段宽度。和新页重叠一点，避免在边缘来回挪动时误收起。
@@ -522,16 +545,19 @@ impl App {
         FrameOut {
             region: rel(floating_toast.into_iter().chain(self.shelf_menu_rect.map(|r|r.union(r + ctx.style().visuals.popup_shadow.margin()).expand(1.0 / ctx.pixels_per_point()))).fold(region,Rect::union).intersect(ui.max_rect())),
             glass: glass_region,
+            blur: glass_skin && self.settings.glass_blur,
             hit: rel(next_hit),
             page_scroll_area:self.page_scroll_area.map(rel),
+            watch_outside_hover:opening_area_hovered && !inside,
             click_through: minimal_strip && !self.open && self.position_drag.is_none(),
             notice_hit:notice_shape.into_iter().chain(notice_details).chain(messenger_rect).chain(self.shelf_menu_rect).reduce(|a,b|a.union(b)).map(rel),
             top_bar_notice:top_bar_notice.into_iter().chain(notice_details.map(|r|r.intersect(ui.max_rect()))).filter(|r|r.is_positive()).reduce(|a,b|a.union(b)).map(rel),
-            file_drop_zone:self.settings.visible_pages[3].then(||rel(if side {self.island_rect(win,PW,self.expanded_height())} else {Rect::from_min_size(Pos2::new(cx-PW/2.0,top),Vec2::new(PW,96.0))})),
+            file_drop_zone:self.settings.visible_pages[3].then(||rel(if side {self.island_rect(win,PW,self.expanded_height()).translate(offset)} else {Rect::from_min_size(Pos2::new(cx-PW/2.0,top),Vec2::new(PW,96.0))})),
             expanded: self.open,
             editing: self.is_editing(),
             animating,
             page_transition,
+            water_view_transition,
             repaint_after,
             cmds,
         }

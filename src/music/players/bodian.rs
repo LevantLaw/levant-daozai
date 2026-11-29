@@ -165,17 +165,28 @@ impl Drop for Database {fn drop(&mut self){unsafe{sqlite3_close(self.0);}}}
 struct Statement(*mut c_void);
 impl Drop for Statement {fn drop(&mut self){unsafe{sqlite3_finalize(self.0);}}}
 fn data_root()->Option<PathBuf>{Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("cn.wenyu.bodian/bodian_pc"))}
-fn metadata(value:&serde_json::Value,title:&str,duration:f64)->Option<(NowPlaying,String)>{
-    if value["name"].as_str()?!=title || (value["duration"].as_f64()?-duration).abs()>2.0{return None;}
+fn metadata_for(value:&serde_json::Value,title:Option<&str>,duration:f64)->Option<(NowPlaying,String)>{
+    let name=value["name"].as_str()?;
+    if title.is_some_and(|title|name!=title) || (value["duration"].as_f64()?-duration).abs()>2.0{return None;}
     let artist=value["artist"].as_str()?;let album=value["album"].as_str().unwrap_or_default();
     if artist.is_empty() || artist.len()>4096 || album.len()>4096{return None;}
     let song_id=value["id"].as_u64().filter(|id|*id>0)?;
     let cover=value["albumPic120"].as_str().or_else(||value["albumPic"].as_str()).and_then(cover_url).unwrap_or_default();
-    Some((NowPlaying{source:"bodian_pc.exe".into(),title:title.into(),artist:artist.into(),album:album.into(),song_id:Some(song_id),
+    Some((NowPlaying{source:"bodian_pc.exe".into(),title:name.into(),artist:artist.into(),album:album.into(),song_id:Some(song_id),
         playback_type:MediaKind::Music,..Default::default()},cover))
+}
+fn metadata(value:&serde_json::Value,title:&str,duration:f64)->Option<(NowPlaying,String)>{
+    metadata_for(value,Some(title),duration)
+}
+/// 播放引擎给的「歌名」像音频文件里的曲目编号（字母前缀 + 下划线分段 + 数字），而不是真正的歌名。
+fn track_code(title:&str)->bool {
+    static CODE:std::sync::OnceLock<regex::Regex>=std::sync::OnceLock::new();
+    CODE.get_or_init(||regex::Regex::new(r"^[A-Za-z]{1,8}_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*$").unwrap()).is_match(title)
+        && title.chars().any(|c|c.is_ascii_digit())
 }
 fn read_metadata(title:&str,duration:f64)->Option<(NowPlaying,String)>{
     let path=CString::new(data_root()?.join("database/songDB.db").to_str()?).ok()?;
+    let code=track_code(title);
     unsafe {
         let mut db=std::ptr::null_mut();let result=sqlite3_open_v2(path.as_ptr(),&mut db,1,std::ptr::null());
         if db.is_null(){return None;}let db=Database(db);if result!=0{return None;}
@@ -188,7 +199,9 @@ fn read_metadata(title:&str,duration:f64)->Option<(NowPlaying,String)>{
             if !(1..=65536).contains(&length){continue;}
             let data=sqlite3_column_text(statement.0,0);if data.is_null(){continue;}
             let Ok(value)=serde_json::from_slice(std::slice::from_raw_parts(data,length as usize))else{continue;};
-            if let Some(track)=metadata(&value,title,duration){return Some(track);}
+            // 歌名是曲目编号时按引擎时长匹配最近播放的那首，显示歌曲库里的真实歌名。
+            let track=if code{metadata_for(&value,None,duration)}else{metadata(&value,title,duration)};
+            if let Some(track)=track{return Some(track);}
         }
     }
     None
@@ -309,6 +322,16 @@ mod tests {
             assert_eq!(process.current_track(root.as_ptr() as usize,&mut cursor).unwrap()["current"],true);
             assert_eq!(cursor,200);
         }
+    }
+    #[test]
+    fn track_codes_fall_back_to_duration_and_real_song_names(){
+        assert!(track_code("trk_KM0019393_1_6"));
+        for title in ["TRUE","Letting Go","幻听","Track_One","so_what","10%"]{assert!(!track_code(title),"{title}");}
+        let value=serde_json::json!({"id":336017166,"name":"TRUE","artist":"요아리","album":"마이데몬 OST Special All Track (MY DEMON (Original Sound Track) Special)","duration":211,
+            "albumPic120":"http://img4.kuwo.cn/cover.webp"});
+        let (media,_)=metadata_for(&value,None,211.3).unwrap();
+        assert_eq!((media.title.as_str(),media.artist.as_str(),media.song_id),("TRUE","요아리",Some(336017166)));
+        assert!(metadata_for(&value,None,300.0).is_none());
     }
     #[test]
     fn history_is_matched_to_the_engine_and_cover_hosts_are_checked(){

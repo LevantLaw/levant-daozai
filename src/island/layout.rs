@@ -77,7 +77,7 @@ impl App {
         } else if self.browser_minimal_active&&self.t>=self.notification_bell_until&&!self.windows_unread {
             (BAR_W_MIN, BAR_H_MIN)
         } else {
-            (self.resident.target.width.min(WIN_W-32.0), BAR_H)
+            (self.resident.target.width.min(self.resident_limit()), BAR_H)
         }
     }
 
@@ -181,7 +181,32 @@ impl App {
     /// 收起时叠放区沿胶囊方向的长度。
     pub(crate) fn unread_stack_len(&self,horizontal:bool)->f32 {
         let icons=self.unread_sources().len() as f32;
-        32.0+unread_step(horizontal)*(icons-1.0)
+        if icons==0.0 {0.0}else{32.0+unread_step(horizontal)*(icons-1.0)}
+    }
+
+    pub(crate) fn resident_limit(&self)->f32 {
+        let limit=if self.side(){crate::island::layout::dock::SIDE_H-24.0}else{WIN_W-32.0};
+        if self.pending_messengers.is_empty(){return limit;}
+        limit-self.unread_stack_len(!self.side())
+    }
+
+    /// 并入岛体的图标与主内容共用停靠中线；展开后独立显示的胶囊自行定位。
+    pub(crate) fn bar_parts(&self,win:Rect,panel:Rect)->(Vec2,Option<Rect>,Option<Rect>) {
+        let badge=self.messenger_badge_rect(win,panel);
+        let notice=self.notice_rect(panel);
+        let merged=badge.filter(|_|self.messenger_appear()<=0.02).into_iter().chain(notice);
+        let body=merged.fold(panel,Rect::union);
+        let bounds=self.screen.map_or(win,|screen|screen.intersect(win));
+        let along=|center:f32,mid:f32,low:f32,high:f32|{
+            let shift=center-mid;
+            if low<=high {shift.clamp(low,high)}else{shift}
+        };
+        let offset=if body==panel {Vec2::ZERO} else if self.side(){
+            Vec2::new(0.0,along(win.center().y,body.center().y,bounds.top()-body.top(),bounds.bottom()-body.bottom()))
+        }else{
+            Vec2::new(along(win.center().x,body.center().x,bounds.left()-body.left(),bounds.right()-body.right()),0.0)
+        };
+        (offset,badge.map(|r|r.translate(offset)),notice.map(|r|r.translate(offset)))
     }
 
     pub(crate) fn messenger_badge_rect(&self,win:Rect,panel:Rect)->Option<Rect>{
@@ -215,7 +240,7 @@ impl App {
         }else{
             let right=panel.right()+self.notice_width.pos;
             let y=if self.notice.is_some() && !self.compact_notices(){panel.center().y-BAR_H/2.0}else{panel.top()};
-            (if right+width<=bounds.right(){right}else{panel.left()-width},y)
+            (if !self.side() || right+width<=bounds.right(){right}else{panel.left()-width},y)
         };
         Some(Rect::from_min_size(Pos2::new(x,y),Vec2::new(width,height)))
     }
@@ -292,14 +317,14 @@ impl App {
         self.w.tune(OPEN_W.0*k,OPEN_W.1);self.h.tune(OPEN_H.0*k,OPEN_H.1);
         self.w.target=PW;self.h.target=self.expanded_height();
     }
-    pub(crate) fn notice_rect(&self,cx:f32,top:f32)->Option<Rect>{
+    pub(crate) fn notice_rect(&self,panel:Rect)->Option<Rect>{
         if !self.compact_notices(){return None;}
         let width=self.notice_width.pos-8.0;
-        (width>0.5).then(||Rect::from_min_size(Pos2::new(cx+self.w.pos/2.0+8.0,top),Vec2::new(width,BAR_H)))
+        (width>0.5).then(||Rect::from_min_size(Pos2::new(panel.right()+8.0,panel.top()),Vec2::new(width,BAR_H)))
     }
-    pub(crate) fn notice_details_rect(&self,cx:f32,top:f32)->Option<Rect>{
+    pub(crate) fn notice_details_rect(&self,badge:Option<Rect>)->Option<Rect>{
         let a=self.hud_notice.as_ref().filter(|_|self.notice_details&&self.notice.is_some())?;
-        let badge=self.notice_rect(cx,top)?;let (width,height)=self.notice_size(a);
+        let badge=badge?;let (width,height)=self.notice_size(a);
         let mut x=badge.left();
         // 岛体靠近屏幕右缘时，详情卡片向左展开，始终完整留在屏幕内。
         if let Some(screen)=self.screen {x=x.min(screen.right()-width-8.0).max(screen.left()+8.0);}

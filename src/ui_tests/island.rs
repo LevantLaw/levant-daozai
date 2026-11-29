@@ -184,6 +184,28 @@ fn hover_expands_with_overshoot_and_leave_collapses() {
 }
 
 #[test]
+fn long_island_hover_keeps_open_at_the_original_edge(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.quota_accounts(20);
+    for _ in 0..90 {h.frame(vec![]);}
+    let closed=h.hit;
+    let edge=closed.right_center()-3.0*Vec2::X;
+    assert!(closed.contains(edge),"应从收起岛体的边缘触发");
+    let mut opened=false;
+    for _ in 0..90 {
+        h.hover(edge,1.0/60.0);
+        assert!(!opened || h.app.open,"光标停在原处时，展开后应保持");
+        opened|=h.app.open;
+    }
+    assert!(opened && h.app.progress()>0.99,"应完整展开");
+    for _ in 0..30 {h.hover(edge,1.0/60.0);}
+    assert!(h.app.open,"光标停在原触发区域时应保持展开");
+    for _ in 0..90 {h.hover(Pos2::new(2.0,2.0),1.0/60.0);}
+    assert!(!h.app.open && h.app.progress()<0.05,"离开面板和原触发区域后应收起");
+}
+
+#[test]
 fn browser_minimal_closes_the_open_island_but_still_allows_deliberate_hover(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.browser_minimal=true;
@@ -425,6 +447,30 @@ fn ui_alignment_layout_gallery(){
 }
 
 #[test]
+fn resident_components_stay_centered_during_add_and_remove(){
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.pet=false;
+    for music in [false,true,false] {
+        h.media=if music {crate::music::NowPlaying{title:"Track".into(),artist:"Artist".into(),playing:true,..Default::default()}}else{Default::default()};
+        for _ in 0..45 {
+            h.frame(vec![]);
+            let layout=h.app.resident.current();
+            assert_eq!(layout.x[crate::island::layout::bar::MUSIC].is_some(),music);
+            let mut left=f32::INFINITY;
+            let mut right=f32::NEG_INFINITY;
+            for (slot,x) in layout.x.iter().enumerate() {
+                if let Some(x)=x {
+                    left=left.min(x-layout.widths[slot]/2.0);
+                    right=right.max(x+layout.widths[slot]/2.0);
+                }
+            }
+            assert!(((left+right)/2.0).abs()<0.01,"音乐状态 {music}，常驻内容边界 {left} 至 {right}");
+        }
+    }
+}
+
+#[test]
 fn resident_components_can_be_dragged_saved_and_reset(){
     use crate::island::layout::bar::{CLOCK,BATTERY,WEATHER};
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
@@ -510,7 +556,7 @@ fn hover_tooltips_fit_native_region_and_release_it_after_leaving(){
             h.app.alert("邮件验证码","收到邮件，验证码 123456，请在十分钟内使用",5,false);
             h.hover(Pos2::new(600.0,220.0),1.0);
             label="邮件验证码\n收到邮件，验证码 123456，请在十分钟内使用".to_string();
-            pointer=Pos2::new(WIN_W/2.0+(h.app.current_width()-44.0)/2.0+26.0,15.0);
+            pointer=h.notice_button().center();
         }
         h.hover(pointer,0.4);
         let hit_before_tooltip=h.hit;

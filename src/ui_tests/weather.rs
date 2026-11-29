@@ -259,6 +259,27 @@ fn weather_city_draft_keeps_the_saved_location_until_confirmed(){
 }
 
 #[test]
+fn weather_city_ime_enter_keeps_focus_and_waits_for_confirmed_text(){
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut harness=H::new();
+    let mut draw=|events|{
+        harness.t+=1.0;harness.app.t=harness.t;
+        let input=egui::RawInput{events,time:Some(harness.t),screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(560.0,380.0))),..Default::default()};
+        let output=harness.ctx.run(input,|ctx|{egui::CentralPanel::default().show(ctx,|ui|{assert!(!harness.app.weather_city_picker(ui));});});
+        let hint=output.shapes.iter().find_map(|shape|match &shape.shape{egui::Shape::Text(text) if text.galley.text()=="输入城市名称搜索"=>Some(text.visual_bounding_rect().center()),_=>None});
+        (hint,harness.ctx.memory(|memory|memory.focused()),harness.app.weather.city_input.clone())
+    };
+    let point=draw(vec![]).0.unwrap();
+    for pressed in [true,false]{draw(vec![egui::Event::PointerMoved(point),egui::Event::PointerButton{pos:point,button:egui::PointerButton::Primary,pressed,modifiers:Default::default()}]);}
+    let focused=draw(vec![egui::Event::Ime(egui::ImeEvent::Enabled),egui::Event::Ime(egui::ImeEvent::Preedit("hang".into()))]).1;
+    assert!(focused.is_some());
+    let enter=||egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()};
+    let (_,after,text)=draw(vec![enter(),egui::Event::Ime(egui::ImeEvent::Commit("杭州".into()))]);
+    assert_eq!(focused,after);assert_eq!(text,"杭州");
+    assert_ne!(draw(vec![enter()]).1,focused);
+}
+
+#[test]
 fn weather_cities_switch_from_the_island_title_and_keep_their_own_cache(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.settings.pet=false;
     let hz=crate::weather::Position{lat:30.27,lon:120.15,label:"杭州".into(),region:"浙江 · 中国".into()};
