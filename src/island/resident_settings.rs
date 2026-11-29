@@ -1,4 +1,4 @@
-use crate::{island::layout::bar::*,island::extras::{setting_row_nested,settings_group_fold},visuals,visuals::paint::{self,Card,H},island::settings_theme::color as settings_color,visuals::theme::W};
+use crate::{island::layout::bar::*,island::extras::{setting_row_nested,settings_group_fold},island::resident_date::ResidentDay,visuals,visuals::paint::{self,Card,H},island::settings_theme::color as settings_color,visuals::theme::W};
 use eframe::egui::{self,Color32,RichText,Rect,Pos2,Vec2};
 
 /// 预览编辑器自己的统一间距；不跟随岛上的 `GAP`，以便在有限宽度里放下全部组件。
@@ -119,8 +119,16 @@ impl crate::island::App {
         let quota_width=if count>0{self.quota_tray_width(ui.ctx())}else{27.0};
         let mut layout=preview_layout(&order,if tray_quota{0}else{count.max(1)},!tray_music,!tray_focus,!tray_weather,!tray_battery);
         for (position,extra) in self.quota_balance_layout(ui.ctx()){layout.balance_tail(position,extra);}
-        if self.settings.clock_period!=0 { layout.widen_clock(40.0); }
-        if self.settings.clock_seconds { layout.widen_clock(24.0); }
+        let now=chrono::Local::now();
+        let clock_text=self.settings.clock_text(&now.format("%H:%M:%S").to_string());
+        let clock=self.settings.show_clock.then_some(clock_text.as_str());
+        let day=ResidentDay::new(self.settings.resident_date,now.date_naive());
+        if let Some(day)=&day {
+            layout.set_clock_width(day.group_width(ui.ctx(),clock));
+        }else{
+            if self.settings.clock_period!=0 { layout.widen_clock(40.0); }
+            if self.settings.clock_seconds { layout.widen_clock(24.0); }
+        }
         if let Some(extra)=self.weather_pill_extra(ui.ctx()){layout.widen(WEATHER,extra);}
         // 事件容器编辑器：按保存的顺序并排，空容器也保留可拖回的框。
         let tray_order=if valid_tray_order(&self.settings.tray_order){self.settings.tray_order.clone()}else{TRAY_ORDER.to_vec()};
@@ -170,7 +178,9 @@ impl crate::island::App {
         let dragged=egui::DragAndDrop::payload::<usize>(ui.ctx());
         let mut released=None;
         let mut row_bounds:Vec<(usize,Rect)>=Vec::new();
-        let label=|slot|match slot{CLOCK=>"时间",BATTERY=>"电量",WEATHER=>"天气",QUOTA=>"AI 额度",MUSIC=>"音乐",FOCUS=>"专注",AGENT=>"AI 会话",MAIL=>"邮箱",HEALTH=>"健康",TODO=>"待办",SHELF=>"置物架",CALENDAR=>"日程",_=>"吉祥物"};
+        let label=|slot|match slot{
+            CLOCK if day.is_some()=>if clock.is_some(){"时间和日期"}else{"日期"},
+            CLOCK=>"时间",BATTERY=>"电量",WEATHER=>"天气",QUOTA=>"AI 额度",MUSIC=>"音乐",FOCUS=>"专注",AGENT=>"AI 会话",MAIL=>"邮箱",HEALTH=>"健康",TODO=>"待办",SHELF=>"置物架",CALENDAR=>"日程",_=>"吉祥物"};
         // 事件容器的框：拖入拖出都按它判断。
         let tray_width=layout.widths[TRAY];
         let tray_x=cx+layout.x[TRAY].unwrap();
@@ -239,13 +249,16 @@ impl crate::island::App {
             let dx=if is_dragged{pointer.map(|p|((p.x-origin.x)/scale-(left+width/2.0)).clamp(-left,layout.width-left-width)).unwrap_or(0.0)}else{0.0};
             if is_dragged {ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);}
             else if response.hovered(){ui.painter().rect_filled(rect,6.0,Color32::from_white_alpha(18));}
-            let active=match slot{CLOCK=>self.settings.show_clock,BATTERY=>self.settings.show_battery&&self.resident_power.0.is_some(),WEATHER=>weather_snapshot.is_some(),PET=>self.settings.pet,QUOTA=>count>0,MUSIC=>self.settings.show_music&&self.media.is_music(),FOCUS=>self.settings.show_focus&&self.pomo.running,AGENT=>self.agent_bar_visible(),_=>true};
+            let active=match slot{CLOCK=>clock.is_some()||day.is_some(),BATTERY=>self.settings.show_battery&&self.resident_power.0.is_some(),WEATHER=>weather_snapshot.is_some(),PET=>self.settings.pet,QUOTA=>count>0,MUSIC=>self.settings.show_music&&self.media.is_music(),FOCUS=>self.settings.show_focus&&self.pomo.running,AGENT=>self.agent_bar_visible(),_=>true};
             let c=card.shifted(dx,0.0).faded(if active||is_dragged{1.0}else{0.38}).ghost();
             match slot{
                 BATTERY=>paint::battery(&c,x,15.0,self.resident_power.0,self.resident_power.1,1.0),
                 CLOCK=>{
-                    let text=self.settings.clock_text(&chrono::Local::now().format("%H:%M:%S").to_string());
-                    paint::clock(&c,x-paint::clock_width(&c,&text,visuals::theme::size::PILL_CLOCK)/2.0,21.0,&text,visuals::theme::size::PILL_CLOCK);
+                    if let Some(day)=&day {
+                        day.draw_group(&c,x,clock);
+                    }else{
+                        paint::clock(&c,x-paint::clock_width(&c,&clock_text,visuals::theme::size::PILL_CLOCK)/2.0,21.0,&clock_text,visuals::theme::size::PILL_CLOCK);
+                    }
                 },
                 WEATHER=>if let Some(snapshot)=weather_snapshot.as_ref(){self.paint_pill_weather(&c,x,&layout,snapshot);}else{crate::weather::ui::icon(&c,x,15.0,16.0,crate::weather::Kind::Partly);},
                 PET=>self.pet.draw(&c,x,self.pet.clock,self.skin_palette()),

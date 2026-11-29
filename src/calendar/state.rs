@@ -14,6 +14,9 @@ pub(crate) struct CalendarState {
     /// 未来 24 小时的日程（提醒也读这里）。
     pub events: Vec<mail::Meeting>,
     pub view: crate::calendar::ui::State,
+    /// 日程页当前是否显示按日期浏览的整月列表。
+    pub agenda: bool,
+    pub agenda_first: usize,
     pub connected: bool,
     pub last_sync: String,
     /// 连续失败次数；>= 2 才在设置页显示红字。

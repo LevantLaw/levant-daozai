@@ -31,6 +31,7 @@ pub(crate) mod banner;
 pub(crate) mod extras;
 pub(crate) mod event_tray;
 mod resident_settings;
+mod resident_date;
 pub(crate) mod avoidance;
 pub(crate) mod dnd;
 pub(crate) mod page_badges;

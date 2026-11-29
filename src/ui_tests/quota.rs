@@ -634,7 +634,7 @@ fn side_dock_stacks_ai_quota_and_opens_the_account(){
     let total=h.app.side_bar_len()-14.0;
     let mut y=top+(h.app.h.pos-total)/2.0;
     for item in h.app.side_items() {
-        let height=match item {crate::island::layout::dock::SideItem::Quota(i,hh) if h.app.quota.config.accounts[i].id==wb=>{y+=hh/2.0;break;},crate::island::layout::dock::SideItem::Quota(_,hh)=>hh,crate::island::layout::dock::SideItem::Clock=>32.0,crate::island::layout::dock::SideItem::Weather=>40.0,crate::island::layout::dock::SideItem::Battery=>20.0,crate::island::layout::dock::SideItem::Music=>18.0,crate::island::layout::dock::SideItem::Focus|crate::island::layout::dock::SideItem::Bell=>22.0,crate::island::layout::dock::SideItem::Agent=>30.0,crate::island::layout::dock::SideItem::Badge(_)=>18.0};
+        let height=match item {crate::island::layout::dock::SideItem::Quota(i,hh) if h.app.quota.config.accounts[i].id==wb=>{y+=hh/2.0;break;},crate::island::layout::dock::SideItem::Quota(_,hh)=>hh,crate::island::layout::dock::SideItem::Clock=>32.0,crate::island::layout::dock::SideItem::Weather=>40.0,crate::island::layout::dock::SideItem::Battery=>20.0,crate::island::layout::dock::SideItem::Music=>18.0,crate::island::layout::dock::SideItem::Focus|crate::island::layout::dock::SideItem::Bell=>22.0,crate::island::layout::dock::SideItem::Agent=>30.0,crate::island::layout::dock::SideItem::Badge(_)=>18.0,crate::island::layout::dock::SideItem::Date(hh)=>hh};
         y+=height;
     }
     let click=Pos2::new(18.0,y);

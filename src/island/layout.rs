@@ -53,6 +53,7 @@ impl App {
     pub(crate) fn lyric_focus_space(&self)->f32 {if self.pomo.running && self.settings.show_focus{crate::focus::bar::LYRIC_WIDTH+10.0}else{0.0}}
     pub(crate) fn lyric_bar_width(&self)->f32 {LYRIC_BAR_W+if self.pet_enabled(){48.0}else{0.0}+self.lyric_focus_space()}
     pub(crate) fn notice_size(&self,a:&Alert)->(f32,f32) {
+        if matches!(a.source, crate::island::banner::AlertSource::MailCode(..)) { return (270.0,60.0); }
         let (width,height)=if a.meeting.is_some(){(360.0,136.0)}else if a.source==crate::island::banner::AlertSource::Internal && a.title=="蓝牙设备"{(HUD_W,48.0)}else if a.is_hud(){(HUD_W,38.0)}else{(334.0,44.0)};
         (width,height)
     }

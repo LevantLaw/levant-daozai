@@ -10,6 +10,7 @@ mod digest;
 mod exchange;
 pub(crate) mod editor;
 pub(crate) mod local;
+pub(crate) mod lunar;
 pub(crate) mod state;
 pub(crate) mod ui;
 #[cfg(test)]

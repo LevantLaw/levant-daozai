@@ -1305,3 +1305,62 @@ fn calendar_signature_matches_without_copying(){
     assert!(h.app.calendar_configs_match(&known));
     assert_eq!(h.app.calendar_configs_match(&[]),known.is_empty());
 }
+
+#[test]
+fn agenda_tab_lists_month_events_and_row_returns_to_day_view(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    let today=chrono::NaiveDate::from_ymd_opt(2026,10,28).unwrap();
+    let later=chrono::NaiveDate::from_ymd_opt(2026,10,30).unwrap();
+    let at=|day:chrono::NaiveDate,hour:u32,minute:u32|day.and_hms_opt(hour,minute,0).unwrap().and_local_timezone(chrono::Local).earliest().unwrap().timestamp();
+    let events=vec![
+        crate::mail::Meeting{all_day:false,end:None,title:"产品评审".into(),start:at(today,14,30),at:"14:30".into(),uid:"agenda-1".into()},
+        crate::mail::Meeting{all_day:false,end:None,title:"进度同步".into(),start:at(later,10,0),at:"10:00".into(),uid:"agenda-2".into()},
+    ];
+    let focus=crate::calendar::dedupe_key(&events[0]);
+    h.app.calendar.view.day=today;h.app.calendar.view.month=crate::calendar::month_start(today);
+    h.app.calendar.view.loaded=Some(h.app.calendar.view.month);
+    h.app.calendar.view.events=events;
+    h.app.open_calendar(None);h.hover(H::local(300.0,40.0),1.0);
+    let contains=|h:&H,text:&str|h.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text));
+    h.click(H::local(352.0,18.0));h.frame(vec![]);
+    assert!(h.app.calendar.agenda,"点「列表」应切换到按日期浏览");
+    assert!(contains(&h,"产品评审")&&contains(&h,"进度同步"),"列表应显示本月剩余日程");
+    assert!(contains(&h,"今天"),"当天日程应有今天标记");
+    h.click(H::local(200.0,64.0));h.frame(vec![]);
+    assert!(!h.app.calendar.agenda,"点列表行应回到日历视图");
+    assert_eq!(h.app.calendar.view.day,today);
+    assert_eq!(h.app.calendar.view.focus.as_deref(),Some(focus.as_str()));
+}
+
+#[test]
+fn calendar_picker_sets_date_and_time_without_typing(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    let day=chrono::NaiveDate::from_ymd_opt(2026,11,2).unwrap();
+    h.app.calendar.view.day=day;h.app.calendar.view.month=crate::calendar::month_start(day);
+    h.app.open_calendar(None);h.app.open_calendar_editor(None);h.hover(H::local(300.0,40.0),1.0);
+    let contains=|h:&H,text:&str|h.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()==text));
+    h.click(H::local(193.0,82.5));h.frame(vec![]);
+    assert!(matches!(h.app.calendar.draft.as_ref().unwrap().picker,Some(crate::calendar::editor::Picker::Date{end:false,..})),"点日期图标应打开日期选择器");
+    assert!(contains(&h,"开始日期"));
+    h.click(H::local(206.5,136.5));h.frame(vec![]);
+    let draft=h.app.calendar.draft.as_ref().unwrap();
+    assert_eq!(draft.start_date,"2026-11-12");
+    assert!(draft.picker.is_none());
+    h.click(H::local(269.0,82.5));h.frame(vec![]);
+    assert!(matches!(h.app.calendar.draft.as_ref().unwrap().picker,Some(crate::calendar::editor::Picker::Time{end:false,..})),"点时间图标应打开时间选择器");
+    assert!(contains(&h,"开始时间"));
+    h.click(H::local(308.5,130.5));h.frame(vec![]);
+    h.click(H::local(58.0,149.0));h.frame(vec![]);
+    h.click(H::local(334.0,49.5));h.frame(vec![]);
+    let draft=h.app.calendar.draft.as_ref().unwrap();
+    assert_eq!(draft.start_time,"14:30");
+    assert!(draft.picker.is_none());
+    let press=|key|egui::Event::Key{key,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()};
+    h.click(H::local(193.0,82.5));h.frame(vec![]);
+    assert!(h.app.calendar.draft.as_ref().unwrap().picker.is_some());
+    h.frame(vec![press(egui::Key::Escape)]);
+    assert!(h.app.calendar.draft.as_ref().unwrap().picker.is_none(),"Esc 应先关闭选择器");
+    assert!(h.app.is_editing(),"关闭选择器不能同时丢弃草稿");
+    h.frame(vec![press(egui::Key::Escape)]);
+    assert!(h.app.calendar.draft.is_none(),"再按 Esc 才关闭编辑器");
+}

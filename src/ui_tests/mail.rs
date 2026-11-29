@@ -808,3 +808,35 @@ fn mail_sync_switch_defaults_off_and_persists(){
     h.app.settings.mail_sync_operations=true;h.app.settings.save();assert!(crate::model::Settings::load().mail_sync_operations);
     h.app.settings.mail_sync_operations=false;h.app.settings.save();assert!(!crate::model::Settings::load().mail_sync_operations);
 }
+
+#[test]
+fn code_only_mail_notifications_keep_regular_mail_silent(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.app.settings.mail_code_only_notifications=true;
+    h.app.mail.accounts=vec![crate::mail::Account{use_windows_proxy:false,custom:None,email:"a@qq.com".into(),provider:crate::mail::Provider::Qq,enabled:true}];
+    let mail=|uid,code:Option<&str>,subject:&str|crate::mail::Event::Mail{item:crate::mail::Item{received_unix:None,account:"a@qq.com".into(),from:"GitHub".into(),subject:subject.into(),time:"09:41".into(),code:code.map(str::to_string),html:String::new().into(),summary:String::new().into(),links:vec![],meeting:None,uid},new:true};
+    h.app.mail_event(mail(1,None,"普通邮件"));
+    assert!(!h.app.alerts.iter().any(|a|a.title=="新邮件"),"只提醒验证码时，普通新邮件不应弹出通知");
+    assert_eq!(h.app.mail.recent.len(),1,"普通邮件仍应进入邮件列表");
+    h.app.mail_event(mail(2,Some("482913"),"登录验证码"));
+    assert!(h.app.alerts.iter().any(|a|a.title=="新邮件"),"带验证码的新邮件仍应提醒");
+}
+
+#[test]
+fn avoiding_browser_shows_new_mail_code_as_copyable_banner(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    h.app.settings.browser_minimal=true;
+    h.app.settings.mail_code_popup=true;
+    h.app.mail.accounts=vec![crate::mail::Account{use_windows_proxy:false,custom:None,email:"a@qq.com".into(),provider:crate::mail::Provider::Qq,enabled:true}];
+    h.browser_at_top=Some(true);h.frame(vec![]);
+    assert!(h.app.browser_minimal_active,"浏览器置顶时应进入自动避让");
+    h.app.mail_event(crate::mail::Event::Mail{item:crate::mail::Item{received_unix:None,account:"a@qq.com".into(),from:"GitHub".into(),subject:"登录验证码".into(),time:"09:41".into(),code:Some("482913".into()),html:String::new().into(),summary:"请勿向他人透露验证码。".into(),links:vec![],meeting:None,uid:42},new:true});
+    h.frame(vec![]);
+    assert!(matches!(h.app.notice.as_ref().map(|a|&a.source),Some(crate::island::banner::AlertSource::MailCode(..))),"自动避让时新验证码应显示为横幅");
+    assert!(h.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(t) if t.galley.text()=="482913")),"横幅应直接显示验证码");
+    for _ in 0..30 {h.frame(vec![]);}
+    let copy=h.ctx.read_response(egui::Id::new(("card",true,"mail-code-copy:a@qq.com:42"))).expect("验证码横幅应有复制按钮").rect.center();
+    h.click(copy);
+    assert!(h.cmds.iter().any(|cmd|matches!(cmd,crate::island::Cmd::Copy(value) if value=="482913")),"点复制应复制验证码");
+    assert!(h.app.notice.is_none(),"复制后横幅应关闭");
+}

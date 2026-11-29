@@ -66,11 +66,11 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [ ] | 日程按日期浏览 | 898d72e | `src/calendar/ui.rs` | 日期列表切换 |
-| [ ] | 农历/节气/日期常驻 | 9614258、c9fc7f3、5cbf311、08e8610 | 新增 `src/calendar/lunar.rs`、`src/calendar/ui.rs`、`src/model.rs`、`src/island/layout.rs` | 农历显示、常驻日期 |
-| [ ] | 日期时间选择器 | e5326ba | `src/calendar/editor.rs` | 新建/编辑日程 |
-| [ ] | 邮箱仅提醒验证码 | 0cdf0f1 | `src/mail/`、`src/model.rs` | 验证码邮件开关 |
-| [ ] | 避让时横幅显示验证码 | b553ee2 | `src/island/banner.rs`、`src/mail/otp.rs` | 避让横幅、点击复制 |
+| [x] | 日程按日期浏览 | 898d72e | `src/calendar/ui.rs`、`src/calendar/state.rs`、`src/island/frame.rs` | `agenda_tab_lists_month_events_and_row_returns_to_day_view` 通过 |
+| [x] | 农历/节气/日期常驻 | 9614258、c9fc7f3、5cbf311、08e8610 | 新增 `src/calendar/lunar.rs`、`src/calendar/ui.rs`、`src/model.rs`、新增 `src/island/resident_date.rs`、`src/island/layout.rs`、`src/island/layout/bar.rs`、`src/island/layout/dock.rs`、`src/island/app.rs`、`src/island/resident_settings.rs`、`src/island/settings.rs` | `resident_date_modes_show_alongside_the_clock`、`date_group_resizes_clock_slot_without_overlapping_other_items` 通过 |
+| [x] | 日期时间选择器 | e5326ba | `src/calendar/editor.rs`、`src/calendar/local.rs` | `calendar_picker_sets_date_and_time_without_typing` 通过 |
+| [x] | 邮箱仅提醒验证码 | 0cdf0f1 | `src/mail/state.rs`、`src/model.rs`、`src/island/settings.rs` | `code_only_mail_notifications_keep_regular_mail_silent` 通过 |
+| [x] | 避让时横幅显示验证码 | b553ee2 | `src/island/banner.rs`、`src/island/layout.rs`、`src/mail/state.rs`、`src/mail/privacy.rs`、`src/island/frame.rs` | `avoiding_browser_shows_new_mail_code_as_copyable_banner` 通过 |
 
 ## 批次 5：页面管理与岛体交互
 

@@ -7,7 +7,7 @@ use crate::visuals::theme::{self, size, W};
 use eframe::egui::{self, Color32, Rect};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum AlertSource { Internal, Messenger(crate::island::Messenger), External(String) }
+pub(crate) enum AlertSource { Internal, MailCode(String,u32), Messenger(crate::island::Messenger), External(String) }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Alert {
@@ -216,6 +216,16 @@ impl App {
             banner_at: self.t,
         }, true);
     }
+    pub(crate) fn new_mail_alert(&mut self, body: String) {
+        self.alert("新邮件",body,crate::island::MAIL_PAGE,false);
+    }
+    pub(crate) fn mail_code_alert(&mut self, account: String, uid: u32, body: String) {
+        self.enqueue_alert(Alert {
+            source: AlertSource::MailCode(account,uid), title: "新邮件".into(), body,
+            page: crate::island::MAIL_PAGE, at: self.t, duration: 8.0, bluetooth: None, meeting: None, unread: None,
+            banner_at: self.t,
+        }, false);
+    }
     pub(crate) fn bluetooth_alert(&mut self, device: &crate::os::bt::Device, connected: bool) {
         if !self.settings.bluetooth_notifications { return; }
         if connected && matches!(device.kind,crate::os::bt::DeviceKind::Bone|crate::os::bt::DeviceKind::Earbuds|crate::os::bt::DeviceKind::Headphones|crate::os::bt::DeviceKind::Speaker) {
@@ -236,7 +246,9 @@ impl App {
     }
     fn enqueue_alert(&mut self, a: Alert, system: bool) {
         // 通知仅保存在本次运行的内存中。
-        if a.source==AlertSource::Internal {self.history.push_front(a.clone());}
+        if matches!(a.source, AlertSource::Internal | AlertSource::MailCode(..)) {
+            self.history.push_front(Alert { source: AlertSource::Internal, ..a.clone() });
+        }
         self.history.truncate(50);
         if self.fullscreen_hidden && a.health().is_some(){return;}
         if self.settings.notifications {
@@ -390,6 +402,7 @@ impl App {
             || self.notification_apps.items.iter().any(|(key,_,on)|key==u.source.adapter().notification_id && *on)));
         let allowed=|a:&Alert|match &a.source {
             AlertSource::Internal=>!self.fullscreen_hidden || a.health().is_none(),
+            AlertSource::MailCode(..)=>!self.fullscreen_hidden,
             AlertSource::Messenger(client)=>client.enabled(&self.settings),
             AlertSource::External(id)=>self.settings.read_notifications && self.settings.notifications
                 && (crate::instant_messaging::Messenger::from_notification_id(id)!=Some(crate::island::Messenger::Qq) || self.settings.qq_notifications)
@@ -429,6 +442,24 @@ impl App {
     }
     pub(crate) fn draw_notice(&mut self, c:&Card,panel:Rect,a:&Alert,_cmds:&mut Vec<Cmd>){
         let nc=c.clipped(0.0,0.0,panel.width(),panel.height());
+        if let AlertSource::MailCode(account,uid)=&a.source {
+            if let Some(item)=self.mail.alert_code_item(account,*uid,self.t,self.settings.mail_code_hide_seconds) {
+                let code=item.code.as_deref().unwrap_or_default();
+                let width=nc.text_w(code,27.0,W::Bold);
+                let size=27.0*(126.0/width).min(1.0);
+                crate::visuals::paint::bell(&nc,22.0,30.0,theme::GRAY,0.0);
+                nc.centered_text(135.0,16.0,&nc.fit(&item.from,11.0,W::Regular,126.0),11.0,W::Regular,theme::GRAY,H::Center);
+                nc.centered_text(135.0,39.0,code,size,W::Bold,theme::GREEN,H::Center);
+                let copy_id=format!("mail-code-copy:{account}:{uid}");
+                if notice_button(&nc,204.0,20.0,52.0,"复制",&copy_id) {
+                    let code=code.to_owned();
+                    self.notice=None;
+                    self.code_copied(&code);
+                    _cmds.push(Cmd::Copy(code));
+                }
+            }
+            return;
+        }
         if let Some(source)=a.messenger(){
             messenger_icon(&nc,22.0,22.0,source);
             nc.circle(31.0,14.0,2.6,Color32::from_rgb(255,72,72));

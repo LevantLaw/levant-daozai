@@ -857,3 +857,27 @@ fn stale_exit_results_preserve_new_windows_and_unidentified_accounts(){
     h.app.discard_unread(Unread::of(Messenger::Wechat));h.frame(vec![]);
     assert!(h.app.pending_messengers.is_empty());
 }
+
+#[test]
+fn resident_date_modes_show_alongside_the_clock(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let day=chrono::NaiveDate::from_ymd_opt(2026,10,28).unwrap();
+    let lunar=crate::calendar::lunar::for_date(day).expect("示例日期应有农历");
+    for mode in [crate::model::ResidentDate::Off,crate::model::ResidentDate::Gregorian,crate::model::ResidentDate::LunarOnly,crate::model::ResidentDate::Lunar] {
+        let mut h=H::new();
+        h.app.settings.resident_date=mode;
+        h.frame(vec![]);
+        let text=|label:&str|h.shapes.iter().find_map(|shape|match &shape.shape{
+            egui::Shape::Text(text) if text.galley.text()==label=>Some(text.visual_bounding_rect()),_=>None});
+        let gregorian=text("10月28日");
+        let lunar_text=text(&lunar.label);
+        match mode {
+            crate::model::ResidentDate::Off=>assert!(gregorian.is_none()&&lunar_text.is_none(),"关闭日期常驻时不显示日期"),
+            crate::model::ResidentDate::Gregorian=>assert!(gregorian.is_some()&&lunar_text.is_none(),"仅公历只显示月日"),
+            crate::model::ResidentDate::LunarOnly=>assert!(gregorian.is_none()&&lunar_text.is_some(),"仅农历只显示农历"),
+            crate::model::ResidentDate::Lunar=>assert!(gregorian.is_some()&&lunar_text.is_some(),"公历加农历应同时显示"),
+        }
+        assert!(text("09:41").is_some(),"日期与时钟应并排常驻");
+        if let Some(bounds)=gregorian.or(lunar_text){assert!(h.hit.contains(bounds.center()),"常驻日期必须位于岛体命中区域内");}
+    }
+}

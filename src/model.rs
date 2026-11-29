@@ -277,6 +277,36 @@ pub fn island_size_value(value: u32) -> u32 {
     (value + ISLAND_SIZE_STEP / 2) / ISLAND_SIZE_STEP * ISLAND_SIZE_STEP
 }
 
+/// 收起时时钟旁常驻的日期：关闭、仅公历、仅农历，或公历加农历。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResidentDate {
+    #[default]
+    Off,
+    Gregorian,
+    LunarOnly,
+    Lunar,
+}
+
+impl ResidentDate {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Gregorian => "gregorian",
+            Self::LunarOnly => "lunar-only",
+            Self::Lunar => "lunar",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "gregorian" => Self::Gregorian,
+            "lunar-only" => Self::LunarOnly,
+            "lunar" => Self::Lunar,
+            _ => Self::Off,
+        }
+    }
+}
+
 /// 岛体展开、收起与悬停胀大的弹簧速度档位。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MotionSpeed {
@@ -352,6 +382,7 @@ pub struct Settings {
     pub visible_pages: [bool; 12],
     pub page_order: [usize; 12],
     pub show_clock: bool,
+    pub resident_date: ResidentDate,
     pub show_battery: bool,
     pub show_weather: bool,
     pub show_music: bool,
@@ -432,7 +463,9 @@ pub struct Settings {
     /// v0.5.5 邮件提醒：总开关、验证码高亮、轮询间隔（秒）、会议提前量（分钟）。
     pub mail_enabled: bool,
     pub mail_sync_operations:bool,
+    pub mail_code_only_notifications: bool,
     pub mail_code: bool,
+    pub mail_code_popup: bool,
     pub mail_code_hide_seconds:u32,
     pub mail_interval: u32,
     pub mail_ics: u32,
@@ -457,7 +490,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 12], page_order: [0,1,2,3,11,4,5,6,7,8,9,10], show_clock: true, show_battery: true, show_weather: true, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code: true, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 12], page_order: [0,1,2,3,11,4,5,6,7,8,9,10], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -554,6 +587,7 @@ impl Settings {
                 "clock_seconds" => s.clock_seconds = v == "1",
                 "show_battery" => s.show_battery = v != "0",
                 "show_clock" => s.show_clock = v != "0",
+                "resident_date" => s.resident_date = ResidentDate::parse(&v),
                 "show_weather" => s.show_weather = v != "0",
                 "show_music" => s.show_music = v != "0",
                 "show_focus" => s.show_focus = v != "0",
@@ -632,7 +666,9 @@ impl Settings {
                 "lunch_end" => s.lunch_end = v.parse::<u32>().unwrap_or(810).min(1439),
                 "mail_enabled" => s.mail_enabled = v != "0",
                 "mail_sync_operations" => s.mail_sync_operations=v=="1",
+                "mail_code_only_notifications" => s.mail_code_only_notifications = v == "1",
                 "mail_code" => s.mail_code = v != "0",
+                "mail_code_popup" => s.mail_code_popup = v == "1",
                 "mail_code_hide_seconds" => s.mail_code_hide_seconds=v.parse::<u32>().unwrap_or(60).clamp(15,300),
                 "mail_interval" => s.mail_interval = match v.parse::<u32>().unwrap_or(120) { 60 => 60, 300 => 300, _ => 120 },
                 "ignored_mail_events" => s.ignored_mail_events = serde_json::from_str(&v).unwrap_or_default(),
@@ -684,6 +720,7 @@ impl Settings {
                 ("clock_seconds".into(), (self.clock_seconds as u8).to_string()),
                 ("show_battery".into(), (self.show_battery as u8).to_string()),
                 ("show_clock".into(), (self.show_clock as u8).to_string()),
+                ("resident_date".into(), self.resident_date.key().to_owned()),
                 ("show_weather".into(), (self.show_weather as u8).to_string()),
                 ("show_music".into(), (self.show_music as u8).to_string()),
                 ("show_focus".into(), (self.show_focus as u8).to_string()),
@@ -744,7 +781,9 @@ impl Settings {
                 ("lunch_end".into(), self.lunch_end.to_string()),
                 ("mail_enabled".into(), (self.mail_enabled as u8).to_string()),
                 ("mail_sync_operations".into(),(self.mail_sync_operations as u8).to_string()),
+                ("mail_code_only_notifications".into(), (self.mail_code_only_notifications as u8).to_string()),
                 ("mail_code".into(), (self.mail_code as u8).to_string()),
+                ("mail_code_popup".into(), (self.mail_code_popup as u8).to_string()),
                 ("mail_code_hide_seconds".into(), self.mail_code_hide_seconds.to_string()),
                 ("mail_interval".into(), self.mail_interval.to_string()),
                 ("mail_ics".into(), self.mail_ics.to_string()),
@@ -907,6 +946,34 @@ mod tests {
         settings.set_top_bar_mode(TopBarMode::Off);
         assert_eq!(settings.top_bar_mode(),TopBarMode::Off);
         assert!(!settings.avoids_top_bar());
+    }
+
+    #[test]
+    fn resident_date_and_mail_code_settings_roundtrip() {
+        for mode in [ResidentDate::Off, ResidentDate::Gregorian, ResidentDate::LunarOnly, ResidentDate::Lunar] {
+            assert_eq!(ResidentDate::parse(mode.key()), mode);
+        }
+        assert_eq!(ResidentDate::parse("future"), ResidentDate::Off);
+        let _guard = crate::ui_tests::ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let dir = std::env::temp_dir().join(format!("daozai-resident-date-settings-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let previous = std::env::var_os("DAOZAI_DATA_DIR");
+        std::env::set_var("DAOZAI_DATA_DIR", &dir);
+        let mut settings = Settings::load();
+        settings.resident_date = ResidentDate::Lunar;
+        settings.mail_code_only_notifications = true;
+        settings.mail_code_popup = true;
+        settings.save();
+        let reloaded = Settings::load();
+        if let Some(previous) = previous {
+            std::env::set_var("DAOZAI_DATA_DIR", previous);
+        } else {
+            std::env::remove_var("DAOZAI_DATA_DIR");
+        }
+        fs::remove_file(dir.join("settings.txt")).unwrap();
+        fs::remove_dir(dir).unwrap();
+        assert_eq!(reloaded.resident_date, ResidentDate::Lunar);
+        assert!(reloaded.mail_code_only_notifications && reloaded.mail_code_popup);
     }
 
 }

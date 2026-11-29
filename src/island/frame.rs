@@ -46,6 +46,7 @@ impl App {
         self.tick(env, dt, elapsed);
         self.dnd.tick(self.t);
         self.sync_device(env);
+        self.update_mail_code_alerts(env);
         self.tick_alerts();
         self.agent_after_notice();
         self.tray_tick();
@@ -62,14 +63,20 @@ impl App {
         let bell=(self.t<self.notification_bell_until||self.windows_unread)&&!self.compact_notices();
         self.resident_power=(env.battery,env.charging);
         let badges=self.page_badges();
+        let resident_day=self.resident_day(env);
         let build_layout=|gap:f32|{
             let mut layout=Layout::new_with_gap(gap,self.settings.show_battery&&env.battery.is_some()&&!self.settings.tray_battery,self.bar_quota_indices().len(),self.settings.show_music&&self.media.is_music()&&!self.settings.tray_music,self.settings.show_focus&&self.pomo.running&&!self.settings.tray_focus,bell,self.pet_enabled(),self.weather_pill().is_some()&&!self.settings.tray_weather,self.agent_bar_visible());
             layout.reorder(&self.settings.resident_order);
             for (position,extra) in self.quota_balance_layout(&ctx){layout.balance_tail(position,extra);}
-            if self.settings.clock_period!=0 && !self.open { layout.widen_clock(40.0); }
-            if self.settings.clock_seconds && !self.open { layout.widen_clock(24.0); }
+            if let Some(day)=resident_day.as_ref() {
+                let clock=self.settings.show_clock.then(||self.settings.clock_text(&env.clock));
+                layout.set_clock_width(day.group_width(&ctx,clock.as_deref()));
+            }else {
+                if self.settings.clock_period!=0 && !self.open {layout.widen_clock(40.0);}
+                if self.settings.clock_seconds && !self.open {layout.widen_clock(24.0);}
+            }
             if let Some(extra)=self.weather_pill_extra(&ctx){ layout.widen(bar::WEATHER,extra); }
-            if !self.settings.show_clock && !self.open {layout.hide_clock();}
+            if resident_day.is_none() && !self.settings.show_clock && !self.open {layout.hide_clock();}
             // 展开后勿扰固定在状态行最右侧，页面徽标里不再重复占位。
             layout.add_extras(&badges.iter().filter(|badge| !(self.open && badge.slot==bar::DND)).map(|badge|(badge.slot,badge.width)).collect::<Vec<_>>());
             if self.tray_visible() {
@@ -163,7 +170,8 @@ impl App {
             self.music_volume_open=false;
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.is_editing() {
-            self.cancel_edit();
+            let picker_closed=self.calendar.draft.as_mut().and_then(|draft|draft.picker.take()).is_some();
+            if !picker_closed {self.cancel_edit();}
         }
         if (!self.is_editing() || self.todo_choosing) && page_hover && self.open && self.reveal > 0.95 {
             let (scroll, left, right, esc) = ctx.input(|i| (i.raw_scroll_delta.y, i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::Escape)));
@@ -186,8 +194,7 @@ impl App {
                     if self.wheel_delta.abs()>=8.0 {
                         let next=self.wheel_delta<0.0;
                         self.wheel_delta=0.0;
-                        let calendar_max=if self.page==CALENDAR_PAGE {self.calendar_scroll_max(env)}else{0};
-                        let calendar_body=self.page==CALENDAR_PAGE && Rect::from_min_max(Pos2::new(163.0,52.0),Pos2::new(378.0,208.0)).contains(cursor);
+                        let calendar_scroll=if self.page==CALENDAR_PAGE {self.calendar_scroll(cursor,env,next)}else{None};
                         let clipboard_body=self.page==CLIPBOARD_PAGE && Rect::from_min_max(Pos2::new(42.0,31.0),Pos2::new(377.0,124.0)).contains(cursor);
                         let (agent_max,agent_step,agent_body)=if self.page==AI_PAGE && !self.agent.detail {
                             let count=self.agent.store.visible().len();
@@ -198,7 +205,7 @@ impl App {
                                 Rect::from_min_max(Pos2::new(40.0,crate::ai_session::page::AGENT_LIST_TOP),Pos2::new(360.0,crate::ai_session::page::AGENT_LIST_TOP+viewport)).contains(cursor))
                         } else {(0.0,0.0,false)};
                         let list=match self.page {
-                            CALENDAR_PAGE if calendar_body=>Some((&mut self.calendar.view.first,calendar_max)),
+                            CALENDAR_PAGE=>None,
                             4 if Rect::from_min_max(Pos2::new(196.0,31.0),Pos2::new(377.0,124.0)).contains(cursor)
                                 =>Some((&mut self.todo_first,self.todos.items.len().saturating_sub(3))),
                             CLIPBOARD_PAGE if clipboard_body
@@ -214,8 +221,8 @@ impl App {
                             let changed=(target-self.agent.scroll).abs()>0.01;
                             self.agent.scroll=target;changed
                         };
-                        let content_scrolls=list.as_ref().is_some_and(|(_,max)|*max>0) || agent_body && agent_max>0.0;
-                        let scrolled=list.is_some_and(|(first,max)|{
+                        let content_scrolls=calendar_scroll.is_some_and(|(scrollable,_)|scrollable) || list.as_ref().is_some_and(|(_,max)|*max>0) || agent_body && agent_max>0.0;
+                        let scrolled=calendar_scroll.is_some_and(|(_,changed)|changed) || list.is_some_and(|(first,max)|{
                             let target=if next {(*first+1).min(max)}else{first.saturating_sub(1)};
                             let changed=target!=*first;*first=target;changed
                         }) || agent_scrolled;

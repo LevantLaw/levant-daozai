@@ -614,13 +614,32 @@ impl App {
                             });
                             settings_hint(ui,"仅影响设置页，岛的外观保持不变。");
                         });
-                        settings_label(ui,"时间格式");
+                        settings_label(ui,"时间日期格式");
                         settings_card(ui,|ui|{
                             settings_control_row_right(ui,"时间制式",|ui|{settings_segmented(ui,&mut self.settings.clock_12h,&[(false,"24 小时"),(true,"12 小时")],72.0);});
                             settings_control_row_right(ui,"时段文字",|ui|{settings_segmented(ui,&mut self.settings.clock_period,&[(0,"不显示"),(1,"上午 / 下午"),(2,"详细时段")],72.0);});
                             if self.settings.clock_period==2 {settings_hint(ui,"详细时段：凌晨、上午、中午、下午、傍晚、晚上");}
                             ui.separator();
                             setting_row(ui,"显示秒数","时间显示为 14:32:08",&mut self.settings.clock_seconds);
+                            ui.separator();
+                            let mut date_modes=|ui:&mut egui::Ui|{
+                                use crate::model::ResidentDate;
+                                let modes=[
+                                    (ResidentDate::Off,"关闭"),
+                                    (ResidentDate::LunarOnly,"仅农历"),
+                                    (ResidentDate::Gregorian,"仅公历"),
+                                    (ResidentDate::Lunar,"公历＋农历"),
+                                ];
+                                if settings_segmented(ui,&mut self.settings.resident_date,&modes,52.0) {
+                                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                }
+                            };
+                            if ui.available_width()<360.0 {
+                                ui.label("日期常驻");
+                                date_modes(ui);
+                            } else {
+                                settings_control_row_right(ui,"日期常驻",date_modes);
+                            }
                         });
                         settings_label(ui,"启动");
                         settings_card(ui,|ui|{
@@ -832,7 +851,13 @@ impl App {
                         ui.add_enabled_ui(on,|ui|{
                         settings_label(ui,"设置");
                         settings_card(ui,|ui|{
+                            setting_row(ui,"仅提醒验证码邮件","所有邮箱共用。其他邮件静默收进列表，可随时查看",&mut self.settings.mail_code_only_notifications);
+                            ui.separator();
                             setting_row(ui,"验证码高亮","识别到验证码时在岛上放大显示，点击即复制",&mut self.settings.mail_code);
+                            ui.separator();
+                            ui.add_enabled_ui(self.settings.mail_code,|ui|{
+                                setting_row(ui,"避让时弹出验证码","自动避让时短暂显示新收到的验证码，点击即可复制",&mut self.settings.mail_code_popup);
+                            });
                             ui.separator();
                             let sync_before=self.settings.mail_sync_operations;
                             ui.add_enabled_ui(self.mail.manage.pending.is_empty(),|ui|{

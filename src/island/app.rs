@@ -606,6 +606,13 @@ impl App {
         self.agent.free_focus=false;
     }
 
+    /// 收起时时钟旁常驻的日期；关闭或日期无效时不显示。
+    pub(crate) fn resident_day(&self, env: &Env) -> Option<super::resident_date::ResidentDay> {
+        if self.settings.resident_date == crate::model::ResidentDate::Off { return None; }
+        chrono::NaiveDate::parse_from_str(&env.today, "%Y-%m-%d").ok()
+            .and_then(|today| super::resident_date::ResidentDay::new(self.settings.resident_date, today))
+    }
+
     pub(crate) fn shared_header(&mut self, base: &Card, cx: f32, p: f32, env: &Env) {
         let local_cx = cx - base.origin.x;
         // 展开后右侧留给勿扰和设置；状态行在剩余宽度内居中，组件多时整体等比缩小而不是溢出。
@@ -662,8 +669,25 @@ impl App {
             paint::battery(&base.faded(layout.clearance(bar::BATTERY)),row_cx+x,15.0,env.battery,env.charging,bar::BATTERY_SCALE);
         }
         if let Some(x)=layout.x[bar::CLOCK] {
-            let w=paint::clock_width(base,&clock,size::PILL_CLOCK);
-            paint::clock(&base.faded(layout.clearance(bar::CLOCK)),row_cx+x-w/2.0,21.0,&clock,size::PILL_CLOCK);
+            let day=self.resident_day(env);
+            let clearance=if day.is_some(){layout.date_group_clearance()}else{layout.clearance(bar::CLOCK)};
+            let c=base.faded(clearance);
+            let center=row_cx+x;
+            if let Some(day)=&day {
+                let left=center-layout.widths[bar::CLOCK]/2.0;
+                let compact=1.0-smoothstep(0.0,0.22,p);
+                if self.settings.show_clock {
+                    let clock_left=lerp(left,center-paint::clock_width(base,&clock,size::PILL_CLOCK)/2.0,1.0-compact);
+                    paint::clock(&c,clock_left,21.0,&clock,size::PILL_CLOCK);
+                }
+                let date_alpha=clearance*compact;
+                if date_alpha>0.004 {
+                    day.draw_after_clock(&base.faded(date_alpha),left,self.settings.show_clock.then_some(clock.as_str()));
+                }
+            } else {
+                let w=paint::clock_width(base,&clock,size::PILL_CLOCK);
+                paint::clock(&c,center-w/2.0,21.0,&clock,size::PILL_CLOCK);
+            }
         }
         if let Some(x)=layout.x[bar::MUSIC] {
             let x=row_cx+x;
@@ -732,7 +756,8 @@ impl App {
         if bar_alpha>0.004 && !minimal {
             let c=base.shifted(panel.min.x-base.origin.x,panel.min.y-base.origin.y).faded(bar_alpha);
             let c=if bar_alpha<0.8 {c.ghost()} else {c};
-            self.side_bar(&c,panel.width(),panel.height(),env);
+            let resident_day=self.resident_day(env);
+            self.side_bar(&c,panel.width(),panel.height(),env,resident_day.as_ref());
         }
         if reveal>0.004 {self.shared_header(&base.faded(reveal),base.origin.x+PW/2.0,1.0,env);}
     }
