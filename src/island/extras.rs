@@ -12,7 +12,7 @@ pub(crate) use crate::island::settings::{
     island_size_slider, number_stepper, setting_number, settings_feature_rows,
     settings_tab_group_for_tests, settings_tab_module, SETTINGS_GROUPS, SETTINGS_SECTIONS,
     SETTINGS_TAB_APPEARANCE, SETTINGS_TAB_BEHAVIOR, SETTINGS_TAB_BODY, SETTINGS_TAB_CLIPBOARD,
-    SETTINGS_TAB_PAGES, SETTINGS_TAB_REMINDERS, SETTINGS_TAB_WINDOWS,
+    SETTINGS_TAB_PAGES, SETTINGS_TAB_PERFORMANCE, SETTINGS_TAB_REMINDERS, SETTINGS_TAB_WINDOWS,
 };
 use crate::visuals::paint::{Card, H};
 use crate::visuals::theme::{self, W};
@@ -101,7 +101,7 @@ mod tests {
     fn settings_groups_keep_every_page_reachable() {
         use crate::island::extras::settings_tab_group_for_tests as group;
         let names:Vec<_>=SETTINGS_GROUPS.iter().map(|group|group.0).collect();
-        assert_eq!(names,["通用","岛体","行为","提醒","音乐","专注","健康","待办","置物架","剪贴板","邮箱","日程","AI 额度","AI 会话","天气","Windows 通知","关于"]);
+        assert_eq!(names,["通用","岛体","行为","提醒","音乐","专注","健康","待办","置物架","剪贴板","邮箱","日程","AI 额度","AI 会话","天气","Windows 通知","系统性能","关于"]);
         let sections:Vec<_>=SETTINGS_SECTIONS.iter().map(|section|section.0).collect();
         assert_eq!(sections,["应用","功能","其他"]);
         // 分组必须连续覆盖所有侧栏项，侧栏才能按切片直接渲染。
@@ -122,9 +122,9 @@ mod tests {
         assert_eq!((names[body-1],names[body+1]),("通用","行为"));
         let reminders=names.iter().position(|name|*name=="提醒").unwrap();
         assert_eq!((names[reminders-1],names[reminders+1]),("行为","音乐"));
-        let feature:Vec<_>=settings_feature_rows([0,1,2,3,11,4,5,6,7,8,9,10]).into_iter().map(|row|row.0).collect();
-        assert_eq!(feature,["音乐","专注","健康","置物架","剪贴板","待办","邮箱","AI 额度","日程","天气","AI 会话","Windows 通知"]);
-        let reordered:Vec<_>=settings_feature_rows([1,0,2,3,11,4,5,6,7,8,9,10]).into_iter().map(|row|row.0).collect();
+        let feature:Vec<_>=settings_feature_rows([0,1,2,3,11,4,5,6,7,8,12,9,10]).into_iter().map(|row|row.0).collect();
+        assert_eq!(feature,["音乐","专注","健康","置物架","剪贴板","待办","邮箱","AI 额度","日程","天气","系统性能","AI 会话","Windows 通知"]);
+        let reordered:Vec<_>=settings_feature_rows([1,0,2,3,11,4,5,6,7,8,12,9,10]).into_iter().map(|row|row.0).collect();
         assert_eq!(&reordered[..2],["专注","音乐"],"功能组应跟随岛上的页面顺序");
     }
 

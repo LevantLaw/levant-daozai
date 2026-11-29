@@ -87,10 +87,10 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [ ] | 系统性能页 | da47dc8、3e4a4cc 等 | 新增 `src/performance.rs` + `src/performance/`、设置入口 | 采样、常驻指标 |
-| [ ] | 无线/蓝牙设备电量 | 78f4602、f0b6516、58107c8、1406f10 + 0.6.71 协议 | 新增 `src/wireless.rs` + `src/wireless/`、`src/os/bt.rs` | 设备识别、电量读取 |
-| [ ] | 兼容渲染 60fps/逐帧交付 | a7d923b、b048336、2147839、0f0890b | `src/os/layered.rs`、`src/visuals/` | 展开/收起/滚动帧率 |
-| [ ] | 帧诊断/慢帧记录 | e909979 等 | `src/os/layered.rs`、`src/startup/report.rs` | 诊断日志分段 |
+| [x] | 系统性能页 | da47dc8、3e4a4cc 等 | 新增 `src/performance.rs` + `src/performance/`（`windows.rs`、`ui.rs`）、设置入口 | `performance::` 7 项测试通过；页面默认关闭，开启后常驻指标与详情页可用 |
+| [x] | 无线/蓝牙设备电量 | 78f4602、f0b6516、58107c8、1406f10 + 0.6.71 协议 | `src/os/bt.rs` + `src/os/bt/`（`state`、`bas`、`windows`）、连接提醒 | `os::bt` 17 项测试通过；2.4G 接收器协议依赖上游无线设备页与兼容包集市（已排除），未移植 |
+| [x] | 兼容渲染 60fps/逐帧交付 | a7d923b、b048336、2147839、0f0890b | `src/main.rs`、`vendor/egui-wgpu/src/capture.rs` | 交互截图帧后逐帧交付；读回缓冲复用，展开/收起/切页保持 60 帧 |
+| [x] | 帧诊断/慢帧记录 | e909979 等 | `src/main.rs` | 慢帧日志按前置/岛体/窗口/设置分段记录 |
 
 ## 提交约定
 

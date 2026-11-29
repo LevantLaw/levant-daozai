@@ -420,8 +420,15 @@ impl eframe::App for Shell {
         // 设置里改了岛体大小：下一帧起主窗口按新倍率栅格化，定位逻辑随像素比变化同步调整画布。
         #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
         #[cfg(windows)]
+        thread_local!{static AFTER_INTERACTIVE_CAPTURE:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+        #[cfg(windows)]
         if let Some(start)=_frame.interactive_frame_start {
             self.frame_at=start;
+            AFTER_INTERACTIVE_CAPTURE.set(true);
+        } else if AFTER_INTERACTIVE_CAPTURE.replace(false) {
+            // 交互截图帧之后紧跟的这一帧负责把读回画面交给分层窗口，只隔几毫秒就会到来。
+            // 再按帧间隔睡一次会错过下一次屏幕刷新，切页等动画掉到 30 帧；节奏已由交互截图的截止时间控制。
+            self.frame_at=Instant::now();
         } else {
             // 用帧间隔限制刷新，绕过部分 Intel 驱动在垂直同步中的忙等待。
             let delay=Duration::from_secs_f64(1.0/60.0).saturating_sub(self.frame_at.elapsed());
@@ -664,6 +671,7 @@ impl eframe::App for Shell {
             while let Some(ev)=self.quota.try_recv(self.app.quota_config()){self.app.quota_event(ev);}
         }
         let mut out = None;
+        let pre_cost=frame_start.elapsed();
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
             .show(ctx, |ui| {
@@ -674,8 +682,15 @@ impl eframe::App for Shell {
                 out = Some(self.app.frame(ui, win, &env));
             });
         let Some(out) = out else { return };
+        let draw_cost=frame_start.elapsed()-pre_cost;
+        #[allow(unused_mut)]
+        let mut native_cost=Duration::ZERO;
+        // 页面自己驱动的动画（天气日出日落、性能详情、翻页后的页面缓动）靠 egui 立即重绘推进，
+        // 不在岛体的过渡清单里；兼容渲染下也按交互帧逐帧交付，否则读回和等待交替，只剩 30 帧。
         #[cfg(windows)]
-        let interactive_transition = !self.hidden && (out.page_transition || out.water_view_transition || (fade>0.0 && fade<1.0));
+        let page_animating = self.app.render_compat_running && out.expanded && ctx.requested_repaint_last_pass();
+        #[cfg(windows)]
+        let interactive_transition = !self.hidden && (out.page_transition || out.water_view_transition || out.closing_tail || page_animating || (fade>0.0 && fade<1.0));
 
         #[cfg(windows)]
         {
@@ -729,7 +744,9 @@ impl eframe::App for Shell {
             let region=if self.hidden || fade>=0.999 {(0.0,0.0,0.0,0.0)} else {r(out.region)};
             let hit=if passive || out.click_through && out.notice_hit.is_none() {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
             native.set_page_scroll_area(out.page_scroll_area.filter(|_|!passive && out.expanded),ctx.pixels_per_point());
+            let native_start=Instant::now();
             native.update(region, hit, if passive{None}else{out.notice_hit.map(r)},if passive{None}else{out.file_drop_zone.map(r)},if self.hidden || fade>=0.999 {None}else{out.glass.as_deref()},out.blur,ctx.pixels_per_point(), out.editing && !passive, !passive && out.expanded);
+            native_cost=native_start.elapsed();
             native.watch_outside_hover(!self.hidden && out.watch_outside_hover);
             let pill_hover=(!self.hidden && !out.expanded && self.app.settings.island_shape==daozai::model::IslandShape::Pill).then_some(out.hit);
             native.watch_collapsed_pill_edge(pill_hover,ctx.pixels_per_point(),self.app.settings.dock);
@@ -887,7 +904,9 @@ impl eframe::App for Shell {
 
         #[cfg(windows)] let autostart = self.autostart;
         #[cfg(not(windows))] let autostart = false;
+        let settings_start=Instant::now();
         self.app.settings_ui(ctx, autostart);
+        let settings_cost=settings_start.elapsed();
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {
             ctx.request_repaint();
@@ -904,7 +923,9 @@ impl eframe::App for Shell {
         if elapsed>=Duration::from_millis(60) {
             let (page,open)=self.app.debug_state();
             daozai::support::resources::append_log(&daozai::model::config_dir().join("diagnostics"),"frames",
-                &format!("帧 {:.0} ms｜页面 {}｜展开 {}",elapsed.as_secs_f64()*1000.0,page,open));
+                &format!("帧 {:.0} ms｜页面 {}｜展开 {}｜前置 {:.0}｜岛体 {:.0}｜窗口 {:.0}｜设置 {:.0}",
+                    elapsed.as_secs_f64()*1000.0,page,open,pre_cost.as_secs_f64()*1000.0,draw_cost.as_secs_f64()*1000.0,
+                    native_cost.as_secs_f64()*1000.0,settings_cost.as_secs_f64()*1000.0));
         }
     }
 }

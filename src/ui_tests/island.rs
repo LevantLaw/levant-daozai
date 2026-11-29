@@ -216,6 +216,31 @@ fn hover_expands_with_overshoot_and_leave_collapses() {
 }
 
 #[test]
+fn unread_capsule_center_stays_put_as_the_island_springs_open(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.wechat_notifications=true;
+    h.app.receive_wechat_reminder();
+    h.app.alerts.clear();
+    h.app.notice=None;
+    let id=egui::Id::new(("card",true,"微信"));
+    h.cursor=Some(Pos2::new(WIN_W/2.0,12.0));
+    let mut centers=Vec::new();
+    for _ in 0..90 {
+        h.frame(vec![]);
+        if let Some(button)=h.ctx.read_response(id) {
+            if h.app.open && button.rect.width()>crate::island::UNREAD_W-0.1 {
+                centers.push(button.rect.center());
+            }
+        }
+    }
+    assert!(centers.len()>30,"应采集到完整展开后的未读按钮");
+    let end=*centers.last().unwrap();
+    let drift=centers.iter().map(|p|p.distance(end)).fold(0.0_f32,f32::max);
+    assert!(drift<0.1,"未读图标展开后又移动了 {drift:.2} 个逻辑像素");
+}
+
+#[test]
 fn long_island_hover_keeps_open_at_the_original_edge(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
@@ -447,7 +472,7 @@ fn ui_alignment_layout_gallery(){
         if name=="focus-running"{h.app.show_page(1);h.app.pomo.running=true;h.app.pomo.remaining=1283.0;}
         if let Some(kind)=name.strip_prefix("bt-"){
             let kind=match kind{"headphones"=>crate::os::bt::DeviceKind::Headphones,"keyboard"=>crate::os::bt::DeviceKind::Keyboard,"mouse"=>crate::os::bt::DeviceKind::Mouse,"gamepad"=>crate::os::bt::DeviceKind::Gamepad,"phone"=>crate::os::bt::DeviceKind::Phone,"speaker"=>crate::os::bt::DeviceKind::Speaker,_=>crate::os::bt::DeviceKind::Other};
-            h.app.bluetooth_alert(&crate::os::bt::Device{id:"preview".into(),name:"我的蓝牙设备 · 超长设备名称与连接状态".into(),battery:Some(100),kind},true);
+            h.app.bluetooth_alert(&crate::os::bt::Device{id:"preview".into(),name:"我的蓝牙设备 · 超长设备名称与连接状态".into(),battery:Some(100),kind,..Default::default()},true);
         }
         match name{"volume"=>{h.app.volume_ui=Some((64,false));h.app.alert("系统音量","64%",0,false);},"caps"=>h.app.alert("大写锁定","已开启",0,false),"language"=>h.app.alert("键盘输入语言","中文（简体，中国）",0,false),"network"=>h.app.alert("网络连接","Wi-Fi · 网络已连接",0,false),"power"=>h.app.alert("电源已连接","当前电量 76%",0,false),"meeting"=>h.app.meeting_alert(crate::mail::Meeting{ all_day:false,title:"产品方案评审与下阶段开发排期确认".into(),start:chrono::Local::now().timestamp()+600,end:None,at:"11-01 10:00".into(),uid:"preview".into()},"邮件 · product-and-design-team@company-example.com".into(),5),_=>{}}
         if name=="meeting-dingtalk" || name=="meeting-wecom" {

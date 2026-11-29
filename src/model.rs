@@ -380,14 +380,19 @@ pub struct Settings {
     pub browser_minimal: bool,
     pub avoid_browsers: bool,
     pub avoid_apps: Vec<(String,String)>,
-    pub visible_pages: [bool; 12],
+    pub visible_pages: [bool; 13],
     /// 设置左栏隐藏入口的页面；只在模块关闭时为真。
-    pub hidden_settings_pages: [bool; 12],
-    pub page_order: [usize; 12],
+    pub hidden_settings_pages: [bool; 13],
+    pub page_order: [usize; 13],
     pub show_clock: bool,
     pub resident_date: ResidentDate,
     pub show_battery: bool,
     pub show_weather: bool,
+    /// 系统性能常驻指标的开关、样式、自由搭配指标与展开页起始视图。
+    pub show_performance: bool,
+    pub performance_bar: crate::performance::BarStyle,
+    pub performance_metrics: u16,
+    pub performance_view: crate::performance::View,
     pub show_music: bool,
     pub show_focus: bool,
     /// 事件容器成员：只在数据变化时短暂出现，不再常驻。
@@ -495,7 +500,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true; 12], hidden_settings_pages: [false; 12], page_order: [0,1,2,3,11,4,5,6,7,8,9,10], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,true,true,true,false], hidden_settings_pages: [false; 13], page_order: [0,1,2,3,11,4,5,6,7,8,12,9,10], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -571,19 +576,25 @@ impl Settings {
                         // 旧配置里没有 AI 会话槽：接在最后。
                         order.push(crate::island::layout::bar::AGENT);
                     }
+                    if order.len()==8 && crate::island::layout::bar::DEFAULT_ORDER[..8].iter().all(|slot|order.contains(slot)) {
+                        // 旧配置里没有系统性能槽：接在最后。
+                        order.push(crate::island::layout::bar::PERFORMANCE);
+                    }
                     if crate::island::layout::bar::valid_order(&order){s.resident_order=order;}
                 }
                 "page_order" => {
                     if let Ok(mut order)=v.split(',').map(str::parse::<usize>).collect::<Result<Vec<_>,_>>() {
-                        if order.len()==12 && (0..12).all(|page|order.contains(&page)) {
-                            s.page_order.copy_from_slice(&order);
-                        } else if (8..=11).contains(&order.len()) && (0..order.len()).all(|page|order.contains(&page)) {
+                        if (8..=11).contains(&order.len()) && (0..order.len()).all(|page|order.contains(&page)) {
                             // 旧配置缺少后加的页面：按历史顺序接在最后，再把剪贴板插到置物架之后。
                             for page in 8..=10 {if !order.contains(&page) {order.push(page);}}
                             if let Some(index)=order.iter().position(|page|*page==3) {order.insert(index+1,11);}
-                            if order.len()==12 && (0..12).all(|page|order.contains(&page)) {
-                                s.page_order.copy_from_slice(&order);
-                            }
+                        }
+                        if order.len()==12 && (0..12).all(|page|order.contains(&page)) {
+                            // 系统性能页后加：放在天气之后。
+                            if let Some(index)=order.iter().position(|page|*page==8) {order.insert(index+1,12);}
+                        }
+                        if order.len()==13 && (0..13).all(|page|order.contains(&page)) {
+                            s.page_order.copy_from_slice(&order);
                         }
                     }
                 }
@@ -594,6 +605,10 @@ impl Settings {
                 "show_clock" => s.show_clock = v != "0",
                 "resident_date" => s.resident_date = ResidentDate::parse(&v),
                 "show_weather" => s.show_weather = v != "0",
+                "show_performance" => s.show_performance = v != "0",
+                "performance_bar" => s.performance_bar = crate::performance::BarStyle::parse(&v),
+                "performance_metrics" => s.performance_metrics = v.parse::<u16>().unwrap_or(s.performance_metrics) & 0x1ff,
+                "performance_view" => s.performance_view = crate::performance::View::parse(&v),
                 "show_music" => s.show_music = v != "0",
                 "show_focus" => s.show_focus = v != "0",
                 "tray_weather" => s.tray_weather = v != "0",
@@ -620,9 +635,10 @@ impl Settings {
                 "show_shelf" => s.show_shelf = v != "0",
                 "show_calendar" => s.show_calendar = v != "0",
                 "show_dnd" => s.show_dnd = v != "0",
-                "visible_pages" if (6..=12).contains(&v.len()) && v.bytes().all(|b| b==b'0' || b==b'1') => {
+                "visible_pages" if (6..=13).contains(&v.len()) && v.bytes().all(|b| b==b'0' || b==b'1') => {
                     for (enabled,value) in s.visible_pages.iter_mut().zip(v.bytes()) { *enabled=value==b'1'; }
-                    for enabled in &mut s.visible_pages[v.len()..]{*enabled=v.bytes().any(|b|b==b'1');}
+                    // 系统性能页后加且默认关闭，旧配置升级时保持关闭。
+                    for enabled in &mut s.visible_pages[v.len().min(12)..12]{*enabled=v.bytes().any(|b|b==b'1');}
                     // 新增的 AI 会话页默认开启；Windows 通知页跟随已有页面是否开启。
                     if v.len()==9 {s.visible_pages[9]=true;}
                 }
@@ -735,6 +751,10 @@ impl Settings {
                 ("show_clock".into(), (self.show_clock as u8).to_string()),
                 ("resident_date".into(), self.resident_date.key().to_owned()),
                 ("show_weather".into(), (self.show_weather as u8).to_string()),
+                ("show_performance".into(), (self.show_performance as u8).to_string()),
+                ("performance_bar".into(), self.performance_bar.key().into()),
+                ("performance_metrics".into(), self.performance_metrics.to_string()),
+                ("performance_view".into(), self.performance_view.key().into()),
                 ("show_music".into(), (self.show_music as u8).to_string()),
                 ("show_focus".into(), (self.show_focus as u8).to_string()),
                 ("tray_weather".into(), (self.tray_weather as u8).to_string()),

@@ -62,14 +62,15 @@ fn bluetooth_notice_content(body:&str)->(&str,&str,Option<u8>){
 }
 
 pub(crate) fn device_icon(c: &Card, kind: crate::os::bt::DeviceKind, x: f32, y: f32, size: f32) {
+    use crate::os::bt::DeviceKind as K;
     let icon=match kind {
-        crate::os::bt::DeviceKind::Bone | crate::os::bt::DeviceKind::Earbuds | crate::os::bt::DeviceKind::Headphones=>egui::include_image!("../../assets/device-icons/headphones-round-bold.svg"),
-        crate::os::bt::DeviceKind::Speaker=>egui::include_image!("../../assets/device-icons/speaker-bold.svg"),
-        crate::os::bt::DeviceKind::Keyboard=>egui::include_image!("../../assets/device-icons/keyboard-bold.svg"),
-        crate::os::bt::DeviceKind::Mouse=>egui::include_image!("../../assets/device-icons/mouse-bold.svg"),
-        crate::os::bt::DeviceKind::Gamepad=>egui::include_image!("../../assets/device-icons/gamepad-bold.svg"),
-        crate::os::bt::DeviceKind::Phone=>egui::include_image!("../../assets/device-icons/smartphone-bold.svg"),
-        crate::os::bt::DeviceKind::Other=>egui::include_image!("../../assets/device-icons/bluetooth-linear.svg"),
+        K::Bone | K::Earbuds | K::EarbudsStem | K::EarbudsStemTips | K::OpenEar | K::HearingAid | K::Headphones=>egui::include_image!("../../assets/device-icons/headphones-round-bold.svg"),
+        K::Speaker=>egui::include_image!("../../assets/device-icons/speaker-bold.svg"),
+        K::Keyboard=>egui::include_image!("../../assets/device-icons/keyboard-bold.svg"),
+        K::Mouse | K::Trackpad=>egui::include_image!("../../assets/device-icons/mouse-bold.svg"),
+        K::Gamepad | K::JoyCon=>egui::include_image!("../../assets/device-icons/gamepad-bold.svg"),
+        K::Phone | K::Tablet=>egui::include_image!("../../assets/device-icons/smartphone-bold.svg"),
+        K::Mic | K::Pen | K::Presenter | K::Remote | K::Watch | K::Band | K::Health | K::Other=>egui::include_image!("../../assets/device-icons/bluetooth-linear.svg"),
     };
     let rect=c.rect(x,y,size,size);
     let egui::ImageSource::Bytes{uri,bytes}=icon else{return};
@@ -228,7 +229,7 @@ impl App {
     }
     pub(crate) fn bluetooth_alert(&mut self, device: &crate::os::bt::Device, connected: bool) {
         if !self.settings.bluetooth_notifications { return; }
-        if connected && matches!(device.kind,crate::os::bt::DeviceKind::Bone|crate::os::bt::DeviceKind::Earbuds|crate::os::bt::DeviceKind::Headphones|crate::os::bt::DeviceKind::Speaker) {
+        if connected && device.kind.is_audio() {
             self.alerts.retain(|a|a.title!="系统音量");
             if self.notice.as_ref().is_some_and(|a|a.title=="系统音量") {self.notice=None;}
         }

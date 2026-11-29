@@ -7,8 +7,8 @@
 //! - `os`：仅 Windows 的窗口区域、命中穿透、托盘与系统数据
 //! - `support`：跨功能的进程、时钟、资源与测试辅助
 //! - 其余顶层模块按功能划分：`ai_session`、`calendar`、`clipboard`、`focus`、
-//!   `health`、`instant_messaging`、`mail`、`quota`、`shelf`、`todo`、`weather`、
-//!   `windows_toasts`
+//!   `health`、`instant_messaging`、`mail`、`performance`、`quota`、`shelf`、
+//!   `todo`、`weather`、`windows_toasts`
 
 pub mod os;
 pub mod visuals;
@@ -24,6 +24,7 @@ pub mod focus;
 pub mod health;
 pub mod model;
 pub mod music;
+pub mod performance;
 pub mod shelf;
 pub mod todo;
 pub mod quota;

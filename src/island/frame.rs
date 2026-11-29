@@ -62,10 +62,18 @@ impl App {
         self.update_media(env,&ctx);
         let bell=(self.t<self.notification_bell_until||self.windows_unread)&&!self.compact_notices();
         self.resident_power=(env.battery,env.charging);
+        let performance_bar=self.performance_on_bar();
+        let performance_visible=!env.fullscreen_hidden && !env.screen_locked
+            && (if self.open {self.page==PERFORMANCE_PAGE} else {performance_bar && self.notice.is_none() && !self.island_lyrics_active()});
+        let performance_detail=performance_visible && self.open && self.page==PERFORMANCE_PAGE;
+        self.performance.tick(self.module_on(PERFORMANCE_PAGE),performance_visible,performance_detail,&ctx);
+        // 移开鼠标收起再移回来接着看刚才的详情；切到别的页面才回到设置里的起始页。
+        if self.page!=PERFORMANCE_PAGE {self.performance.view=None;}
         let badges=self.page_badges();
         let resident_day=self.resident_day(env);
         let build_layout=|gap:f32|{
             let mut layout=Layout::new_with_gap(gap,self.settings.show_battery&&env.battery.is_some()&&!self.settings.tray_battery,self.bar_quota_indices().len(),self.settings.show_music&&self.media.is_music()&&!self.settings.tray_music,self.settings.show_focus&&self.pomo.running&&!self.settings.tray_focus,bell,self.pet_enabled(),self.weather_pill().is_some()&&!self.settings.tray_weather,self.agent_bar_visible());
+            if performance_bar {layout.add_performance(self.settings.performance_bar.width(self.settings.performance_metrics));}
             layout.reorder(&self.settings.resident_order);
             for (position,extra) in self.quota_balance_layout(&ctx){layout.balance_tail(position,extra);}
             if let Some(day)=resident_day.as_ref() {
@@ -210,6 +218,8 @@ impl App {
                                 crate::ai_session::page::agent_card_height(crate::ai_session::page::agent_visible_rows(count,rows))+crate::ai_session::page::AGENT_CARD_GAP,
                                 Rect::from_min_max(Pos2::new(40.0,crate::ai_session::page::AGENT_LIST_TOP),Pos2::new(360.0,crate::ai_session::page::AGENT_LIST_TOP+viewport)).contains(cursor))
                         } else {(0.0,0.0,false)};
+                        let performance_list=self.page==PERFORMANCE_PAGE && crate::performance::ui::list_area().contains(cursor);
+                        let performance_max=if performance_list {self.performance_list_max()}else{0};
                         let list=match self.page {
                             CALENDAR_PAGE=>None,
                             4 if Rect::from_min_max(Pos2::new(196.0,31.0),Pos2::new(377.0,124.0)).contains(cursor)
@@ -220,6 +230,8 @@ impl App {
                                 =>Some((&mut self.shelf_first,self.shelf.items.len().saturating_sub(5))),
                             WINDOWS_PAGE if Rect::from_min_max(Pos2::new(40.0,52.0),Pos2::new(378.0,160.0)).contains(cursor)
                                 =>Some((&mut self.windows_first,self.windows_notices.len().saturating_sub(WINDOWS_ROWS))),
+                            PERFORMANCE_PAGE if performance_list && performance_max>0
+                                =>Some((&mut self.performance.list_first,performance_max)),
                             _=>None,
                         };
                         let agent_scrolled=agent_body && agent_max>0.0 && {
@@ -551,6 +563,8 @@ impl App {
             || self.media.playing && (self.open && self.page==0 || !self.open && !minimal_pill && self.notice.is_none() && self.media.is_music())
             || self.notice.as_ref().is_some_and(|notice|notice.meeting.is_some());
         let animating=transitioning || ambient || pet_moving;
+        let pet_fading=self.pet_a>0.001 && self.pet_a<0.999;
+        let closing_tail=!self.open && (!self.resident.settled() || (!minimal_pill && pet_fading));
         // 交互形变保持 60 帧，媒体 30 帧；吉祥物只在悬停/事件时动，空闲停在静态姿势。
         let repaint_after=std::time::Duration::from_secs_f64(if transitioning{1.0/60.0}else if ambient{1.0/30.0}else if pet_moving{0.1}else{1.0});
         cmds.append(&mut self.pending);
@@ -584,6 +598,7 @@ impl App {
             expanded: self.open,
             editing: self.is_editing(),
             animating,
+            closing_tail,
             page_transition,
             water_view_transition,
             repaint_after,

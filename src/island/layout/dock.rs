@@ -15,7 +15,7 @@ pub use crate::model::{SIDE_BAR_W, SIDE_H, SIDE_HALF_EXTENT, SIDE_W};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum SideItem {
-    Clock, Weather, Battery, Music, Focus, Bell, Agent,
+    Clock, Weather, Battery, Performance(f32), Music, Focus, Bell, Agent,
     /// 收起时时钟下方的常驻日期；高度按日期模式预留。
     Date(f32),
     /// 页面徽标：邮箱 / 健康 / 待办 / 置物架 / 日程 / 勿扰。
@@ -26,7 +26,7 @@ pub(crate) enum SideItem {
 
 impl SideItem {
     fn height(self, clock_seconds: bool) -> f32 {
-        match self { Self::Date(h) => h, Self::Clock => if clock_seconds {46.0}else{32.0}, Self::Weather => 40.0, Self::Battery => 20.0, Self::Music => 18.0, Self::Focus => 22.0, Self::Bell => 22.0, Self::Agent => 30.0, Self::Badge(_) => 18.0, Self::Quota(_, h) => h }
+        match self { Self::Date(h) | Self::Performance(h) => h, Self::Clock => if clock_seconds {46.0}else{32.0}, Self::Weather => 40.0, Self::Battery => 20.0, Self::Music => 18.0, Self::Focus => 22.0, Self::Bell => 22.0, Self::Agent => 30.0, Self::Badge(_) => 18.0, Self::Quota(_, h) => h }
     }
 }
 
@@ -45,6 +45,7 @@ impl App {
         }
         if self.weather_pill().is_some() {items.push(SideItem::Weather);}
         if self.settings.show_battery && self.resident_power.0.is_some() { items.push(SideItem::Battery); }
+        if self.performance_on_bar() {items.push(SideItem::Performance(self.settings.performance_bar.side_height(self.settings.performance_metrics)));}
         if self.settings.show_music && self.media.is_music() { items.push(SideItem::Music); }
         if self.settings.show_focus && self.pomo.running { items.push(SideItem::Focus); }
         items.extend(self.quota_side_items().into_iter().map(|(index, h)| SideItem::Quota(index, h)));
@@ -142,6 +143,7 @@ impl App {
                 SideItem::Date(_) => if let Some(day)=resident_day {day.draw_side(c,cx,mid);},
                 SideItem::Weather => self.draw_side_weather(c,cx,mid),
                 SideItem::Battery => paint::battery(c, cx, mid, env.battery, env.charging, 0.72),
+                SideItem::Performance(h) => self.side_performance(c, cx, mid, h),
                 SideItem::Music => paint::playback_bars(c, cx, mid, self.t, self.media.playing, theme::WHITE),
                 SideItem::Focus => {
                     let minutes = (self.pomo.remaining / 60.0).ceil().max(0.0) as u32;

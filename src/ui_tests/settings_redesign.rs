@@ -40,7 +40,7 @@ fn merged_switches_keep_enabled_users_unchanged(){
 #[test]
 fn merged_mail_switch_keeps_last_page_behavior(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
-    h.app.settings.visible_pages=[false;12];h.app.settings.visible_pages[crate::island::MAIL_PAGE]=true;
+    h.app.settings.visible_pages=[false;13];h.app.settings.visible_pages[crate::island::MAIL_PAGE]=true;
     h.app.settings.mail_enabled=false;
     h.app.migrate_merged_switches();
     assert!(h.app.settings.visible_pages[crate::island::MAIL_PAGE]);
@@ -67,8 +67,8 @@ fn settings_every_tab_renders_with_modules_on_and_off(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for on in [true,false] {
         let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(true);
-        if !on {for page in 0..12 {if page!=crate::island::MUSIC_PAGE {h.app.settings.visible_pages[page]=false;}}}
-        for tab in 0..=crate::island::extras::SETTINGS_TAB_WINDOWS {
+        if !on {for page in 0..13 {if page!=crate::island::MUSIC_PAGE {h.app.settings.visible_pages[page]=false;}}}
+        for tab in 0..=crate::island::extras::SETTINGS_TAB_PERFORMANCE {
             h.app.settings_tab=tab;
             for _ in 0..2 {let _=h.ctx.run(egui::RawInput::default(),|ctx|h.app.settings_ui(ctx,false));}
             assert_eq!(h.app.settings_tab,tab,"绘制分页 {tab} 不应自行跳转");
@@ -291,7 +291,7 @@ fn feature_pages_split_into_separate_settings_pages(){
 
 #[test]
 fn island_body_tab_is_not_a_feature_page(){
-    let pages:Vec<_>=(0..=crate::island::extras::SETTINGS_TAB_WINDOWS).filter_map(crate::island::extras::settings_tab_module).collect();
+    let pages:Vec<_>=(0..=crate::island::extras::SETTINGS_TAB_PERFORMANCE).filter_map(crate::island::extras::settings_tab_module).collect();
     assert_eq!(crate::island::extras::settings_tab_module(crate::island::extras::SETTINGS_TAB_BODY),None);
     assert_eq!(crate::island::extras::settings_tab_module(crate::island::extras::SETTINGS_TAB_BEHAVIOR),None);
     assert_eq!(crate::island::extras::settings_tab_module(crate::island::extras::SETTINGS_TAB_CLIPBOARD),Some(crate::island::CLIPBOARD_PAGE));

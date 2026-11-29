@@ -313,6 +313,7 @@ fn settings_page_icon(page:usize)->egui::ImageSource<'static>{
         WINDOWS_PAGE=>("windows",include_bytes!("../../assets/settings-icons/system/notifications.svg")),
         CALENDAR_PAGE=>("calendar",include_bytes!("../../assets/settings-icons/system/calendar.svg")),
         CLIPBOARD_PAGE=>("clipboard",include_bytes!("../../assets/settings-icons/system/clipboard.svg")),
+        PERFORMANCE_PAGE=>("performance",include_bytes!("../../assets/settings-icons/system/performance.svg")),
         _=>("weather",include_bytes!("../../assets/settings-icons/system/weather.svg")),
     };
     egui::ImageSource::Bytes{uri:format!("bytes://settings-header-{name}.svg").into(),bytes:bytes.into()}
@@ -332,7 +333,7 @@ pub(crate) fn page_icon(c:&Card,page:usize,x:f32,y:f32,size:f32){
 /// 设置分页对应的功能模块（页面序号）；通用、岛体、行为、提醒、关于不属于任何模块。
 pub(crate) fn settings_tab_module(tab:usize)->Option<usize>{
     use crate::island::*;
-    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(AI_PAGE),18=>Some(WINDOWS_PAGE),SETTINGS_TAB_CLIPBOARD=>Some(CLIPBOARD_PAGE),_=>None}
+    match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(AI_PAGE),18=>Some(WINDOWS_PAGE),SETTINGS_TAB_CLIPBOARD=>Some(CLIPBOARD_PAGE),SETTINGS_TAB_PERFORMANCE=>Some(PERFORMANCE_PAGE),_=>None}
 }
 
 pub(crate) fn settings_label(ui:&mut egui::Ui,text:&str){
@@ -450,19 +451,20 @@ pub(crate) const SETTINGS_TAB_BEHAVIOR: usize = 14;
 pub(crate) const SETTINGS_TAB_REMINDERS: usize = 6;
 pub(crate) const SETTINGS_TAB_CLIPBOARD: usize = 17;
 pub(crate) const SETTINGS_TAB_WINDOWS: usize = 18;
+pub(crate) const SETTINGS_TAB_PERFORMANCE: usize = 19;
 /// 外观、功能页面已并入岛体；旧序号仍可跳转。
 pub(crate) const SETTINGS_TAB_APPEARANCE: usize = 13;
 pub(crate) const SETTINGS_TAB_PAGES: usize = 10;
 /// 侧栏分组：标题与该组在 `SETTINGS_GROUPS` 中的起止下标（左闭右开）。
-pub(crate) const SETTINGS_SECTIONS: [(&str,usize,usize);3] = [("应用",0,4),("功能",4,16),("其他",16,17)];
+pub(crate) const SETTINGS_SECTIONS: [(&str,usize,usize);3] = [("应用",0,4),("功能",4,17),("其他",17,18)];
 /// 侧栏：一项就是一页。外观、功能页面并入岛体，旧序号由 `settings_tab_normalized` 转过去。
-pub(crate) const SETTINGS_GROUPS: [(&str,usize,usize);17] = [
+pub(crate) const SETTINGS_GROUPS: [(&str,usize,usize);18] = [
     ("通用",0,0), ("岛体",SETTINGS_TAB_BODY,SETTINGS_TAB_BODY), ("行为",SETTINGS_TAB_BEHAVIOR,SETTINGS_TAB_BEHAVIOR), ("提醒",SETTINGS_TAB_REMINDERS,SETTINGS_TAB_REMINDERS),
-    ("音乐",1,1), ("专注",2,2), ("健康",3,3), ("待办",4,4), ("置物架",5,5), ("剪贴板",SETTINGS_TAB_CLIPBOARD,SETTINGS_TAB_CLIPBOARD), ("邮箱",7,7), ("日程",8,8), ("AI 额度",11,11), ("AI 会话",15,15), ("天气",12,12), ("Windows 通知",SETTINGS_TAB_WINDOWS,SETTINGS_TAB_WINDOWS),
+    ("音乐",1,1), ("专注",2,2), ("健康",3,3), ("待办",4,4), ("置物架",5,5), ("剪贴板",SETTINGS_TAB_CLIPBOARD,SETTINGS_TAB_CLIPBOARD), ("邮箱",7,7), ("日程",8,8), ("AI 额度",11,11), ("AI 会话",15,15), ("天气",12,12), ("Windows 通知",SETTINGS_TAB_WINDOWS,SETTINGS_TAB_WINDOWS), ("系统性能",SETTINGS_TAB_PERFORMANCE,SETTINGS_TAB_PERFORMANCE),
     ("关于",9,9),
 ];
 /// 「功能」组跟随岛上的页面顺序。
-pub(crate) fn settings_feature_rows(page_order:[usize;12])->Vec<(&'static str,usize,usize)>{
+pub(crate) fn settings_feature_rows(page_order:[usize;13])->Vec<(&'static str,usize,usize)>{
     page_order.into_iter().map(|page|{
         let tab=crate::island::PAGE_SETTINGS_TABS[page];
         (crate::island::PAGE_NAMES[page],tab,tab)
@@ -553,11 +555,11 @@ impl App {
             let before=format!("{:?}",self.settings);
             egui::SidePanel::left("settings-sidebar").resizable(false).exact_width(180.0).frame(egui::Frame::new().fill(settings_color(ctx,Color32::from_rgb(29,29,32),Color32::from_rgb(237,239,243))).stroke(egui::Stroke::NONE).inner_margin(egui::Margin::symmetric(10,12))).show(ctx,|ui|{
                 ui.add_space(2.0);
-                // 17 项加三个分组标题和两条组间分隔线：窗口拉到最矮时按可用高度压缩行高。
+                // 18 项加三个分组标题和两条组间分隔线：窗口拉到最矮时按可用高度压缩行高。
                 // 每项占 行高 + 控件间距(3) + 行后空隙；三个分组标题和两条分隔线预留约 96。
                 let builtin_rows=SETTINGS_GROUPS.iter().filter(|(_,start,end)|self.settings_group_visible(*start,*end)).count();
                 let per=(ui.available_height()-96.0)/builtin_rows as f32;
-                let row_h=(per-6.0).clamp(18.0,32.0);
+                let row_h=(per-6.0).clamp(17.0,32.0);
                 let row_gap=(per-3.0-row_h).clamp(0.0,3.0);
                 // 最小高度时行间距一并收紧，三个分组标题才放得下。
                 if per<24.0 {ui.spacing_mut().item_spacing.y=2.0;}
@@ -596,6 +598,7 @@ impl App {
                             8=>egui::include_image!("../../assets/settings-icons/system/calendar.svg"),
                             15=>egui::include_image!("../../assets/settings-icons/system/sessions.svg"),
                             SETTINGS_TAB_WINDOWS=>egui::include_image!("../../assets/settings-icons/system/notifications.svg"),
+                            SETTINGS_TAB_PERFORMANCE=>egui::include_image!("../../assets/settings-icons/system/performance.svg"),
                             SETTINGS_TAB_BEHAVIOR=>egui::include_image!("../../assets/settings-icons/system/position.svg"),
                             _=>egui::include_image!("../../assets/settings-icons/system/about.svg"),
                         };
@@ -622,6 +625,11 @@ impl App {
                         ui.add_enabled_ui(on,|ui|self.agent_settings(ui));
                     }
                     SETTINGS_TAB_WINDOWS=>self.windows_settings(ui),
+                    SETTINGS_TAB_PERFORMANCE=>{
+                        let on=self.settings_feature_header(ui,crate::island::PERFORMANCE_PAGE,"实时查看处理器、显卡、内存、磁盘与网络");
+                        ui.add_space(4.0);
+                        ui.add_enabled_ui(on,|ui|self.performance_settings(ui));
+                    }
                     12=>{
                         let on=self.settings_feature_header(ui,crate::island::WEATHER_PAGE,"当地天气与七日预报");
                         ui.add_space(4.0);
@@ -763,7 +771,7 @@ impl App {
                         });
                         settings_label(ui,"功能页面");
                         settings_card(ui,|ui|{
-                            let descriptions=["播放控制与同步歌词","番茄钟与休息计时","喝水与久坐提醒","临时收纳文件位置","任务清单与到期提醒","邮件摘要与验证码","Agent 剩余额度和账号切换","月历、邮件邀请与工作日程","当地天气与七日预报","Agent 会话、审批与提示音","即时通讯以外的系统通知汇总","最近复制的文字"];
+                            let descriptions=["播放控制与同步歌词","番茄钟与休息计时","喝水与久坐提醒","临时收纳文件位置","任务清单与到期提醒","邮件摘要与验证码","Agent 剩余额度和账号切换","月历、邮件邀请与工作日程","当地天气与七日预报","Agent 会话、审批与提示音","即时通讯以外的系统通知汇总","最近复制的文字","处理器、显卡、内存与网络占用"];
                             settings_hint(ui,"拖动左侧手柄调整顺序。关闭后暂停后台运行，保留已有数据。选择「关闭并隐藏」可从设置左栏收起入口。");
                             #[derive(Clone)]
                             struct PageDrag(usize);

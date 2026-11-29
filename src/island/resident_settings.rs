@@ -4,8 +4,9 @@ use eframe::egui::{self,Color32,RichText,Rect,Pos2,Vec2};
 /// 预览编辑器自己的统一间距；不跟随岛上的 `GAP`，以便在有限宽度里放下全部组件。
 const PREVIEW_GAP:f32=6.0;
 
-pub(crate) fn preview_layout(order:&[usize],quotas:usize,music:bool,focus:bool,weather:bool,battery:bool)->Layout {
+pub(crate) fn preview_layout(order:&[usize],quotas:usize,music:bool,focus:bool,weather:bool,battery:bool,performance_width:f32)->Layout {
     let mut layout=Layout::new_with_gap(PREVIEW_GAP,battery,quotas,music,focus,false,true,weather,true);
+    layout.add_performance(performance_width);
     layout.reorder(order);layout
 }
 
@@ -74,6 +75,7 @@ impl crate::island::App {
             }
             CALENDAR=>setting_row_nested(ui,"日程","会议提醒时短暂显示，点击打开日程页",&mut self.settings.show_calendar),
             WEATHER=>setting_row_nested(ui,"天气","天气图标和温度，点击打开天气页",&mut self.settings.show_weather),
+            PERFORMANCE=>setting_row_nested(ui,"系统性能","常驻指标；点击打开系统性能页",&mut self.settings.show_performance),
             MAIL=>setting_row_nested(ui,"邮箱","未读邮件时显示信封和数量，点击打开邮箱页",&mut self.settings.show_mail),
             HEALTH=>setting_row_nested(ui,"健康","喝水 / 久坐提醒未确认时显示图标，点击打开健康页",&mut self.settings.show_health),
             TODO=>setting_row_nested(ui,"待办","到期未完成时显示清单和数量，点击打开待办页",&mut self.settings.show_todo),
@@ -82,7 +84,7 @@ impl crate::island::App {
         }
     }
     pub(crate) fn resident_order_settings(&mut self,ui:&mut egui::Ui){
-        let default=if self.settings.show_battery {DEFAULT_ORDER.to_vec()}else{vec![QUOTA,PET,CLOCK,WEATHER,BATTERY,MUSIC,FOCUS,AGENT]};
+        let default=if self.settings.show_battery {DEFAULT_ORDER.to_vec()}else{vec![QUOTA,PET,CLOCK,WEATHER,BATTERY,MUSIC,FOCUS,AGENT,PERFORMANCE]};
         let mut order=if valid_order(&self.settings.resident_order){self.settings.resident_order.clone()}else{default.clone()};
         ui.horizontal(|ui|{
             ui.label(RichText::new("岛体预览").color(ui.visuals().text_color()));
@@ -97,6 +99,7 @@ impl crate::island::App {
                     self.settings.tray_calendar=false;
                     self.settings.show_mail=true;self.settings.show_health=true;self.settings.show_todo=true;
                     self.settings.show_shelf=true;self.settings.show_calendar=true;self.settings.show_dnd=true;
+                    self.settings.show_performance=true;
                 }
             });
         });
@@ -117,7 +120,9 @@ impl crate::island::App {
         let weather_extra=self.weather_pill_extra(ui.ctx()).unwrap_or(0.0).max(0.0);
         let weather_width=WEATHER_WIDTH+weather_extra;
         let quota_width=if count>0{self.quota_tray_width(ui.ctx())}else{27.0};
-        let mut layout=preview_layout(&order,if tray_quota{0}else{count.max(1)},!tray_music,!tray_focus,!tray_weather,!tray_battery);
+        let performance_enabled=self.performance_on_bar()&&self.settings.performance_bar.width(self.settings.performance_metrics)>0.0;
+        let performance_width=if performance_enabled {self.settings.performance_bar.width(self.settings.performance_metrics)}else{20.0};
+        let mut layout=preview_layout(&order,if tray_quota{0}else{count.max(1)},!tray_music,!tray_focus,!tray_weather,!tray_battery,performance_width);
         for (position,extra) in self.quota_balance_layout(ui.ctx()){layout.balance_tail(position,extra);}
         let now=chrono::Local::now();
         let clock_text=self.settings.clock_text(&now.format("%H:%M:%S").to_string());
@@ -180,7 +185,7 @@ impl crate::island::App {
         let mut row_bounds:Vec<(usize,Rect)>=Vec::new();
         let label=|slot|match slot{
             CLOCK if day.is_some()=>if clock.is_some(){"时间和日期"}else{"日期"},
-            CLOCK=>"时间",BATTERY=>"电量",WEATHER=>"天气",QUOTA=>"AI 额度",MUSIC=>"音乐",FOCUS=>"专注",AGENT=>"AI 会话",MAIL=>"邮箱",HEALTH=>"健康",TODO=>"待办",SHELF=>"置物架",CALENDAR=>"日程",_=>"吉祥物"};
+            CLOCK=>"时间",BATTERY=>"电量",WEATHER=>"天气",QUOTA=>"AI 额度",MUSIC=>"音乐",FOCUS=>"专注",AGENT=>"AI 会话",PERFORMANCE=>"系统性能",MAIL=>"邮箱",HEALTH=>"健康",TODO=>"待办",SHELF=>"置物架",CALENDAR=>"日程",_=>"吉祥物"};
         // 事件容器的框：拖入拖出都按它判断。
         let tray_width=layout.widths[TRAY];
         let tray_x=cx+layout.x[TRAY].unwrap();
@@ -234,7 +239,7 @@ impl crate::island::App {
         for &slot in &order{
             let Some(x)=layout.x[slot] else {continue;};
             let x=cx+x;
-            let width=match slot{CLOCK=>layout.widths[CLOCK],BATTERY=>20.0,WEATHER=>layout.widths[WEATHER],PET=>32.0,MUSIC=>GLYPH,FOCUS=>crate::focus::bar::WIDTH,AGENT=>layout.widths[AGENT],_=>{
+            let width=match slot{CLOCK=>layout.widths[CLOCK],BATTERY=>20.0,WEATHER=>layout.widths[WEATHER],PET=>32.0,MUSIC=>GLYPH,FOCUS=>crate::focus::bar::WIDTH,AGENT=>layout.widths[AGENT],PERFORMANCE=>layout.widths[PERFORMANCE],_=>{
                 let left=layout.quota_slots().filter_map(|i|layout.x[i].map(|x|x-layout.widths[i]/2.0)).fold(f32::INFINITY,f32::min);
                 let right=layout.quota_slots().filter_map(|i|layout.x[i].map(|x|x+layout.widths[i]/2.0)).fold(f32::NEG_INFINITY,f32::max);
                 right-left
@@ -249,7 +254,7 @@ impl crate::island::App {
             let dx=if is_dragged{pointer.map(|p|((p.x-origin.x)/scale-(left+width/2.0)).clamp(-left,layout.width-left-width)).unwrap_or(0.0)}else{0.0};
             if is_dragged {ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);}
             else if response.hovered(){ui.painter().rect_filled(rect,6.0,Color32::from_white_alpha(18));}
-            let active=match slot{CLOCK=>clock.is_some()||day.is_some(),BATTERY=>self.settings.show_battery&&self.resident_power.0.is_some(),WEATHER=>weather_snapshot.is_some(),PET=>self.settings.pet,QUOTA=>count>0,MUSIC=>self.settings.show_music&&self.media.is_music(),FOCUS=>self.settings.show_focus&&self.pomo.running,AGENT=>self.agent_bar_visible(),_=>true};
+            let active=match slot{CLOCK=>clock.is_some()||day.is_some(),BATTERY=>self.settings.show_battery&&self.resident_power.0.is_some(),WEATHER=>weather_snapshot.is_some(),PET=>self.settings.pet,QUOTA=>count>0,MUSIC=>self.settings.show_music&&self.media.is_music(),FOCUS=>self.settings.show_focus&&self.pomo.running,AGENT=>self.agent_bar_visible(),PERFORMANCE=>self.performance_on_bar(),_=>true};
             let c=card.shifted(dx,0.0).faded(if active||is_dragged{1.0}else{0.38}).ghost();
             match slot{
                 BATTERY=>paint::battery(&c,x,15.0,self.resident_power.0,self.resident_power.1,1.0),
@@ -265,6 +270,8 @@ impl crate::island::App {
                 MUSIC=>paint::playback_bars_box(&c,x,15.0,self.t,self.media.playing,visuals::theme::WHITE,GLYPH,MUSIC_H),
                 FOCUS=>crate::focus::bar::draw(&c,x,15.0,self.t,&self.pomo,self.phase_secs(self.pomo.phase),false),
                 QUOTA if count>0=>self.draw_quota_bar(&c,cx,&layout,&indices),
+                PERFORMANCE if performance_enabled=>self.paint_performance_bar(&c,x),
+                PERFORMANCE=>{c.arc(x,15.0,7.0,2.25,7.18,2.0,visuals::theme::GRAY);c.seg((x,15.0),(x+3.0,11.5),1.8,visuals::theme::WHITE);},
                 AGENT=>self.draw_agent_light(&c,x,15.0),
                 _=>{c.ring(x,15.0,10.0,2.0,visuals::theme::GRAY);c.text(x,18.0,"AI",7.0,W::Bold,visuals::theme::WHITE,H::Center);},
             }

@@ -24,6 +24,8 @@ pub(crate) const TODO: usize = 14;
 pub(crate) const SHELF: usize = 15;
 pub(crate) const CALENDAR: usize = 16;
 pub(crate) const DND: usize = 17;
+/// 系统性能常驻指标：宽度随样式和自由搭配的指标变化。
+pub(crate) const PERFORMANCE: usize = 18;
 /// 天气徽标的基础槽宽；温度文字更长时由 `widen` 补足。
 pub(crate) const WEATHER_WIDTH: f32 = 38.0;
 /// 两端内边距与组件间距。
@@ -47,12 +49,12 @@ pub(crate) const TAIL_W: f32 = TAIL_SLOT * 2.0 + GAP * 2.0;
 /// AI 状态灯是 9 点圆点，闲置圆环外径约 10 点，等待光晕 16 点；槽宽取 14 点，避免圆点两侧留下过大空白。
 pub(crate) const AGENT_SLOT: f32 = 14.0;
 /// 简单图标的统一外框 20 点，内部图形约 14 点；徽标含数量时用 30，宠物也用 20 点槽宽，带数据的组件保持各自宽度。
-const WIDTHS: [f32; 18] = [44.0,20.0,27.0,27.0,27.0,WEATHER_WIDTH,20.0,crate::focus::bar::WIDTH,20.0,20.0,AGENT_SLOT,0.0,0.0,0.0,0.0,0.0,0.0,0.0];
+const WIDTHS: [f32; 19] = [44.0,20.0,27.0,27.0,27.0,WEATHER_WIDTH,20.0,crate::focus::bar::WIDTH,20.0,20.0,AGENT_SLOT,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0];
 
 /// 固定槽位的基础宽度；额度溢出槽不在此列。
 pub(crate) fn slot_width(slot:usize)->f32 {WIDTHS.get(slot).copied().unwrap_or(0.0)}
 
-pub(crate) const DEFAULT_ORDER: [usize;8]=[BATTERY,PET,CLOCK,WEATHER,QUOTA,MUSIC,FOCUS,AGENT];
+pub(crate) const DEFAULT_ORDER: [usize;9]=[BATTERY,PET,CLOCK,WEATHER,QUOTA,MUSIC,FOCUS,AGENT,PERFORMANCE];
 pub(crate) fn valid_order(order:&[usize])->bool {
     order.len()==DEFAULT_ORDER.len() && DEFAULT_ORDER.iter().all(|slot|order.iter().filter(|value|*value==slot).count()==1)
 }
@@ -62,7 +64,7 @@ pub(crate) fn valid_tray_order(order:&[usize])->bool {
     order.len()==TRAY_ORDER.len() && TRAY_ORDER.iter().all(|slot|order.iter().filter(|value|*value==slot).count()==1)
 }
 /// 设置页「岛上显示」两组的固定展示顺序；岛上排布仍由预览和 `resident_order` / `tray_order` 决定。
-pub(crate) const GROUP_ORDER:[usize;14]=[AGENT,PET,BATTERY,CLOCK,DND,MUSIC,FOCUS,QUOTA,CALENDAR,WEATHER,MAIL,HEALTH,TODO,SHELF];
+pub(crate) const GROUP_ORDER:[usize;15]=[AGENT,PET,BATTERY,CLOCK,DND,MUSIC,FOCUS,QUOTA,CALENDAR,WEATHER,PERFORMANCE,MAIL,HEALTH,TODO,SHELF];
 pub(crate) fn animations_enabled()->bool {
     #[cfg(windows)] {
         static ENABLED:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
@@ -133,6 +135,15 @@ impl Layout {
         self.resize(CLOCK,width-self.widths[CLOCK]);
     }
     pub fn balance_tail(&mut self,position:usize,extra:f32){self.widen(quota_slot(position),extra);}
+    /// 插入系统性能常驻指标；之后由 `reorder` 决定最终位置。
+    pub fn add_performance(&mut self,width:f32) {
+        if width<=0.0 {return;}
+        let extra=width+self.gap;
+        for x in self.x.iter_mut().flatten() {*x-=extra/2.0;}
+        self.width+=extra;
+        self.widths[PERFORMANCE]=width;
+        self.x[PERFORMANCE]=Some(self.width/2.0-EDGE_PAD-width/2.0);
+    }
     pub fn widen_clock(&mut self, extra:f32) {self.widen(CLOCK,extra);}
     pub fn hide_clock(&mut self) {
         let Some(center)=self.x[CLOCK].take() else{return;};
@@ -296,7 +307,7 @@ mod tests {
     }
     #[test]
     fn weather_can_be_reordered_independently_of_the_clock(){
-        let order=[WEATHER,FOCUS,MUSIC,QUOTA,CLOCK,PET,BATTERY,AGENT];
+        let order=[WEATHER,FOCUS,MUSIC,QUOTA,CLOCK,PET,BATTERY,AGENT,PERFORMANCE];
         assert!(valid_order(&order),"天气应有独立的排列位置");
         for quotas in 0..=5 {for enabled in [false,true] {
             let mut layout=Layout::new(true,quotas,true,true,false,true,enabled,false);
@@ -308,7 +319,7 @@ mod tests {
         }}
     }
     #[test] fn deepseek_balance_follows_more_and_never_overlaps(){
-        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT]] {for quotas in 1..=6 {for battery in [false,true]{
+        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE]] {for quotas in 1..=6 {for battery in [false,true]{
             let mut layout=Layout::new(battery,quotas,true,true,false,true,false,false);layout.reorder(&order);layout.balance_tail(quotas-1,76.0);layout.widen_clock(40.0);
             let mut boxes:Vec<_>=layout.x.iter().enumerate().filter_map(|(i,x)|x.map(|x|{let width=layout.widths[i];(x-width/2.0,x+width/2.0)})).collect();boxes.sort_by(|a,b|a.0.total_cmp(&b.0));
             assert!(boxes.windows(2).all(|p|p[1].0-p[0].1>=6.9));assert!(boxes.last().unwrap().1<=layout.width/2.0-EDGE_PAD+0.01);
@@ -317,7 +328,7 @@ mod tests {
     }
     #[test]
     fn clock_12h_keeps_components_separate_in_custom_orders(){
-        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT]] {
+        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE]] {
             for quotas in 0..=5 {
                 let mut layout=Layout::new(true,quotas,true,true,false,true,false,false);
                 layout.reorder(&order);layout.widen_clock(40.0);
@@ -336,7 +347,7 @@ mod tests {
     fn custom_order_preserves_groups_and_hidden_positions(){
         assert!(!valid_order(&[0,0,2,6,7,9]));
         assert!(!valid_order(&[0,1,2]));
-        let order=[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT];
+        let order=[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE];
         for battery in [false,true]{for count in 0..=5 {
             let mut layout=Layout::new(battery,count,true,true,false,true,false,false);
             let width=layout.width;layout.reorder(&order);
@@ -366,7 +377,7 @@ mod tests {
     }
     #[test]
     fn weather_defaults_after_the_clock_and_preserves_custom_spacing(){
-        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT],[QUOTA,MUSIC,CLOCK,WEATHER,PET,FOCUS,BATTERY,AGENT]] {
+        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE],[QUOTA,MUSIC,CLOCK,WEATHER,PET,FOCUS,BATTERY,AGENT,PERFORMANCE]] {
             for quotas in 0..=3 {for battery in [false,true] {
                 let mut layout=Layout::new(battery,quotas,true,true,false,true,true,false);
                 layout.reorder(&order);
@@ -443,7 +454,7 @@ mod tests {
     }
     #[test]
     fn tray_sits_left_of_the_bell_and_keeps_components_separate(){
-        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT]] {for quotas in 0..=5 {for bell in [false,true] {
+        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE]] {for quotas in 0..=5 {for bell in [false,true] {
             let mut layout=Layout::new(true,quotas,true,true,bell,true,true,true);
             layout.reorder(&order);
             let before=layout.width;
@@ -471,7 +482,7 @@ mod tests {
     #[test]
     fn page_badges_sit_left_of_the_bell_and_keep_components_separate(){
         let items=[(MAIL,30.0),(HEALTH,20.0),(TODO,30.0),(SHELF,20.0),(CALENDAR,20.0),(DND,20.0)];
-        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT]] {for quotas in 0..=5 {for bell in [false,true] {
+        for order in [DEFAULT_ORDER,[FOCUS,MUSIC,QUOTA,CLOCK,WEATHER,PET,BATTERY,AGENT,PERFORMANCE]] {for quotas in 0..=5 {for bell in [false,true] {
             let mut layout=Layout::new(true,quotas,true,true,bell,true,true,true);
             layout.reorder(&order);
             let before=layout.width;

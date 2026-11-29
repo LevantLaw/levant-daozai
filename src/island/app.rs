@@ -140,6 +140,8 @@ pub struct FrameOut {
     pub expanded: bool,
     pub editing: bool,
     pub animating: bool,
+    /// 收起末段：常驻组件还在归位，或吉祥物仍在淡出。
+    pub closing_tail: bool,
     /// 当前帧正在绘制翻页过渡。
     pub page_transition: bool,
     /// 喝水页的百分比环和柱状图正在切换。
@@ -217,7 +219,7 @@ pub struct App {
     pub(crate) page_dir: f32,
     pub(crate) page_t0: f64,
     pub(crate) slide: Spring,
-    pub(crate) dots: [Spring; 12],
+    pub(crate) dots: [Spring; 13],
     pub(crate) wheel_delta: f32,
     pub(crate) wheel_at: f64,
     pub(crate) wheel_page_at: f64,
@@ -297,7 +299,7 @@ pub struct App {
     pub(crate) settings_tab:usize,
     pub(crate) settings_category:usize,
     /// 功能页面拖动后的草稿顺序；点「保存」才写入设置。
-    pub(crate) pending_page_order:Option<[usize;12]>,
+    pub(crate) pending_page_order:Option<[usize;13]>,
     pub messenger_statuses:std::collections::HashMap<Messenger,String>,
     pub(crate) notification_apps:model::NotificationApps,
     pub(crate) subpage:Option<usize>,
@@ -370,6 +372,8 @@ pub struct App {
     pub(crate) agent_open_after_notice: Option<crate::ai_session::page::AgentAlert>,
     /// 天气页的当前数据与后台拉取状态。
     pub(crate) weather: crate::weather::State,
+    /// 系统性能采样：常驻指标与展开页共用最近一分钟读数。
+    pub(crate) performance: crate::performance::Monitor,
     pub(crate) weather_source: crate::weather::source_ui::State,
     pub(crate) updates: crate::island::updates::State,
     pub(crate) resident: bar::Motion,
@@ -516,6 +520,7 @@ impl App {
             agent_open_after_notice:None,
             weather,
             weather_source,
+            performance: Default::default(),
             updates: crate::island::updates::State::load(model::config_dir().join("update-check.json")),
             resident: Default::default(), event_tray: Default::default(), dnd: Default::default(), shelf_badge_until:0.0, calendar_badge_until:0.0, resident_power:(None,false),
         }
@@ -722,6 +727,7 @@ impl App {
         }
         let indices=self.bar_quota_indices();
         self.draw_quota_bar(base,row_cx,&layout,&indices);
+        if let Some(x)=layout.x[bar::PERFORMANCE] { self.performance_bar(base,row_cx+x); }
         if let Some(x)=layout.x[bar::WEATHER] { self.draw_pill_weather(base,row_cx+x,&layout); }
         if let Some(x)=layout.x[bar::TRAY] { self.draw_tray(base,row_cx+x,&layout); }
         self.draw_page_badges(base,row_cx,&layout);
@@ -904,6 +910,7 @@ impl App {
             AI_PAGE => ("AI", "会话", theme::BLUE),
             WINDOWS_PAGE => ("Windows", "通知", theme::CYAN),
             CLIPBOARD_PAGE => ("剪贴", "板", theme::BLUE),
+            PERFORMANCE_PAGE => ("系统", "性能", crate::performance::ui::CPU_COLOR),
             8 if self.weather.solar_open => ("日出", "日落", theme::YELLOW),
             8 => ("当地", "天气", theme::CYAN),
             _ => ("岛仔", "设置", theme::WHITE),
@@ -977,6 +984,7 @@ impl App {
             WINDOWS_PAGE => self.page_windows(c),
             CALENDAR_PAGE => self.page_calendar(c,env),
             CLIPBOARD_PAGE => self.page_clipboard(c,env,cmds),
+            PERFORMANCE_PAGE => self.page_performance(c),
             _ => self.page_settings(c),
         }
     }
