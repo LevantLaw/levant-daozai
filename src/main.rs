@@ -691,6 +691,9 @@ impl eframe::App for Shell {
         let page_animating = self.app.render_compat_running && out.expanded && ctx.requested_repaint_last_pass();
         #[cfg(windows)]
         let interactive_transition = !self.hidden && (out.page_transition || out.water_view_transition || out.closing_tail || page_animating || (fade>0.0 && fade<1.0));
+        // 交互帧的截图截止时间跟随动画节奏；页面自驱动动画期间 out.repaint_after 可能仍是空闲时的 1 秒。
+        #[cfg(windows)]
+        let interactive_after = if interactive_transition {out.repaint_after.min(Duration::from_secs_f64(1.0/60.0))} else {out.repaint_after};
 
         #[cfg(windows)]
         {
@@ -730,7 +733,7 @@ impl eframe::App for Shell {
                         None=>{
                             self.readback_at=Some(now);
                             let data=if interactive_transition && self.app.render_compat_running {
-                                egui::UserData::new(eframe::InteractiveCapture(self.frame_at+out.repaint_after))
+                                egui::UserData::new(eframe::InteractiveCapture(self.frame_at+interactive_after))
                             } else {Default::default()};
                             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(data));
                         }
@@ -914,7 +917,7 @@ impl eframe::App for Shell {
         self.app.mail_reader_ui(ctx);
         // 交互切换以帧起点为准，扣掉本帧已经花费的时间。
         #[cfg(windows)] let repaint_after=if self.hidden {Duration::from_secs(1)}
-            else if interactive_transition {out.repaint_after.saturating_sub(self.frame_at.elapsed())}
+            else if interactive_transition {interactive_after.saturating_sub(self.frame_at.elapsed())}
             else {out.repaint_after};
         #[cfg(not(windows))] let repaint_after=out.repaint_after;
         schedule_repaint(ctx,repaint_after);
