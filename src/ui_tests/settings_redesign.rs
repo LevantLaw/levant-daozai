@@ -134,6 +134,32 @@ fn settings_frame_with(tab:usize,prepare:impl FnOnce(&H))->egui::FullOutput{
     frame
 }
 
+#[test]
+fn switching_calendar_platform_keeps_the_add_dialog_open_in_settings(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings_tab=8;
+    h.app.open_settings();
+    h.ctx.set_embed_viewports(false);
+    h.app.calendar.form.provider=crate::calendar::Provider::Feishu;
+    h.app.calendar.form.open=true;
+    h.app.calendar.form.guide_open=true;
+    let mut frame=settings_frame_mut(&mut h,vec![]);
+    for _ in 0..2 {frame=settings_frame_mut(&mut h,vec![]);}
+    let point=frame.shapes.iter().find_map(|shape|match &shape.shape{
+        egui::Shape::Text(text) if text.galley.text()=="钉钉" && shape.clip_rect.contains(text.visual_bounding_rect().center())=>Some(text.visual_bounding_rect().center()),
+        _=>None,
+    }).expect("添加日历弹窗应显示钉钉平台");
+    settings_frame_mut(&mut h,vec![egui::Event::PointerMoved(point)]);
+    settings_frame_mut(&mut h,vec![egui::Event::PointerButton{pos:point,button:egui::PointerButton::Primary,pressed:true,modifiers:Default::default()}]);
+    settings_frame_mut(&mut h,vec![egui::Event::PointerButton{pos:point,button:egui::PointerButton::Primary,pressed:false,modifiers:Default::default()}]);
+    frame=settings_frame_mut(&mut h,vec![]);
+    assert!(h.app.calendar.form.open,"切换平台不能关闭添加日历弹窗");
+    assert!(h.app.calendar.form.guide_open,"切换平台不能收起获取方法");
+    assert_eq!(h.app.calendar.form.provider,crate::calendar::Provider::DingTalk);
+    assert!(frame.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text) if text.galley.text()=="添加日历")),"弹窗应继续显示");
+}
+
 /// 「岛体」页收拢外观、岛上显示和功能页排布；展开、避让等行为项在「行为」页。
 #[test]
 fn body_page_has_appearance_residents_and_feature_pages(){
