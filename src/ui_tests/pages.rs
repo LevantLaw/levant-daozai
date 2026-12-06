@@ -20,6 +20,7 @@ fn arrows_and_dots_switch_pages() {
 #[test]
 fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     use crate::performance::PowerView;
+    use chrono::Datelike;
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = H::new();
     h.app.set_page_visible(crate::island::POWER_PAGE, true);
@@ -32,10 +33,11 @@ fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     assert_eq!(h.app.page, crate::island::POWER_PAGE);
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "系统功耗")));
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "进程功耗")));
-    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "磁盘（估）")));
-    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "网络（估）")));
-    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "其他（估）")));
-    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("整机本次运行"))));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "总功耗")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "其他")));
+    let month = format!("{} 月", chrono::Local::now().date_naive().month());
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == month)));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("今日累计"))));
 
     let process = h
         .ctx
@@ -47,6 +49,38 @@ fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     assert_eq!(h.app.settings.power_view, PowerView::Process);
     for _ in 0..30 { h.frame(vec![]); }
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "功耗（估）")));
+    assert!(!h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("覆盖"))));
+}
+
+#[test]
+#[ignore = "按需导出功耗页画面"]
+fn power_feature_gallery() {
+    use chrono::Datelike;
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dest = std::path::PathBuf::from(std::env::var_os("DAOZAI_FEATURE_PREVIEW_DIR").expect("需指定预览目录"));
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut h = H::new();
+    let today = chrono::Local::now().date_naive();
+    let first = chrono::NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("当月 1 号");
+    let history: String = (0..today.day())
+        .map(|i| {
+            let date = first + chrono::Duration::days(i64::from(i));
+            let wh = 60.0 + ((i * 47) % 260) as f64;
+            format!("{}={wh:.1}\n", date.format("%Y-%m-%d"))
+        })
+        .collect();
+    std::fs::create_dir_all(crate::model::config_dir()).unwrap();
+    std::fs::write(crate::model::config_dir().join("power-daily.txt"), history).unwrap();
+    h.app.set_page_visible(crate::island::POWER_PAGE, true);
+    h.app.settings.power_view = crate::performance::PowerView::System;
+    h.app.show_page(crate::island::POWER_PAGE);
+    h.frame(vec![]);
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    let mut raster = feature_raster();
+    shoot_feature(&mut h, &mut raster, &dest, "power-system", 90, Some(H::local(300.0, 60.0)), "2026-12-07");
+    h.app.settings.power_view = crate::performance::PowerView::Process;
+    let mut raster = feature_raster();
+    shoot_feature(&mut h, &mut raster, &dest, "power-process", 30, Some(H::local(300.0, 60.0)), "2026-12-07");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! 模块开启时独立保留最近一分钟的采样，界面可见时才请求重绘。
+use chrono::{Datelike, Local, NaiveDate};
 use eframe::egui;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
@@ -367,11 +368,13 @@ pub(crate) struct Reading {
     /// 当前网卡的链路速率（比特每秒）与网卡启用以来的累计收发字节。
     pub link_speed: Option<u64>,
     pub net_total: Option<[u64; 2]>,
-    /// 处理器封装功耗、显卡功耗与已知部件合计，单位 W。
+    /// 处理器封装功耗、显卡功耗与总功耗，单位 W。
     pub power_cpu: Option<f32>,
     pub power_gpu: Option<f32>,
-    /// 内存功耗：只使用 RAPL DRAM 实测值。
+    /// 内存功耗：Windows 上优先使用 RAPL DRAM 实测值，没有传感器时按固定 5 W 估算。
     pub power_ram: Option<f32>,
+    /// 内存功耗是否为固定估算值。
+    pub power_ram_estimated: bool,
     /// 磁盘和网卡功耗按吞吐估算。
     pub power_disk: Option<f32>,
     pub power_network: Option<f32>,
@@ -379,9 +382,6 @@ pub(crate) struct Reading {
     pub power_other: Option<f32>,
     pub power_total: Option<f32>,
     pub power_total_source: PowerSource,
-    /// 展开页统计到的全部程序 CPU 占用之和，用来显示进程表覆盖了多少系统 CPU。
-    pub process_cpu_sum: Option<f32>,
-    pub process_gpu_sum: Option<f32>,
     /// 逐进程 GPU 计数器是否可用；不可用时界面显示 —，不能把缺失当成 0%。
     pub process_gpu_available: bool,
     /// 全部程序分摊到的功耗之和。
@@ -424,6 +424,7 @@ pub(crate) fn process_power(
 }
 
 /// 按相邻采样的时间差累计电量；暂停或断档超过 5 秒时不把缺口算进去。
+/// 返回本次计入的 Wh，供每日累计同步记账。
 #[cfg(windows)]
 fn add_energy_sample(
     total_wh: &mut f64,
@@ -431,15 +432,17 @@ fn add_energy_sample(
     watts: Option<f32>,
     source: PowerSource,
     elapsed: Duration,
-) {
+) -> f64 {
     if elapsed.is_zero() || elapsed > Duration::from_secs(5) {
-        return;
+        return 0.0;
     }
     let Some(watts) = watts.filter(|watts| watts.is_finite() && *watts > 0.) else {
-        return;
+        return 0.0;
     };
-    *total_wh += f64::from(watts) * elapsed.as_secs_f64() / 3600.;
+    let wh = f64::from(watts) * elapsed.as_secs_f64() / 3600.;
+    *total_wh += wh;
     *estimated |= source == PowerSource::Components;
+    wh
 }
 
 impl Reading {
@@ -451,8 +454,6 @@ impl Reading {
             self.by_cpu = previous.by_cpu;
             self.by_io = previous.by_io;
             self.by_power = previous.by_power;
-            self.process_cpu_sum = self.process_cpu_sum.or(previous.process_cpu_sum);
-            self.process_gpu_sum = self.process_gpu_sum.or(previous.process_gpu_sum);
             self.process_gpu_available = previous.process_gpu_available;
             self.process_power_sum = self.process_power_sum.or(previous.process_power_sum);
             self.memory_cache = self.memory_cache.or(previous.memory_cache);
@@ -465,8 +466,6 @@ impl Reading {
             self.by_cpu = previous.by_cpu;
             self.by_io = previous.by_io;
             self.by_power = previous.by_power;
-            self.process_cpu_sum = self.process_cpu_sum.or(previous.process_cpu_sum);
-            self.process_gpu_sum = self.process_gpu_sum.or(previous.process_gpu_sum);
             self.process_gpu_available |= previous.process_gpu_available;
             self.process_power_sum = self.process_power_sum.or(previous.process_power_sum);
         }
@@ -480,6 +479,142 @@ impl Reading {
 }
 
 #[derive(Default)]
+pub(crate) struct DailyEnergy {
+    days: BTreeMap<NaiveDate, f64>,
+    estimated: BTreeSet<NaiveDate>,
+    loaded: bool,
+    dirty: bool,
+    saved_at: Option<Instant>,
+}
+
+const DAILY_FILE: &str = "power-daily.txt";
+const DAILY_KEEP_DAYS: i64 = 400;
+const DAILY_SAVE_INTERVAL: Duration = Duration::from_secs(30);
+
+impl DailyEnergy {
+    fn load_from(path: &std::path::Path) -> Self {
+        let mut daily = Self { loaded: true, ..Default::default() };
+        for (key, value) in crate::model::read_kv(path) {
+            let (key, estimated) = match key.strip_suffix(".est") {
+                Some(key) => (key, true),
+                None => (key.as_str(), false),
+            };
+            let Ok(date) = NaiveDate::parse_from_str(key, "%Y-%m-%d") else { continue };
+            if estimated {
+                if value == "1" {
+                    daily.estimated.insert(date);
+                }
+                continue;
+            }
+            let Ok(wh) = value.parse::<f64>() else { continue };
+            if wh.is_finite() && wh >= 0.0 {
+                *daily.days.entry(date).or_default() += wh;
+            }
+        }
+        daily
+    }
+
+    pub(crate) fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        *self = Self::load_from(&crate::model::config_dir().join(DAILY_FILE));
+    }
+
+    fn add(&mut self, date: NaiveDate, wh: f64, estimated: bool) {
+        if !wh.is_finite() || wh <= 0.0 {
+            return;
+        }
+        self.ensure_loaded();
+        *self.days.entry(date).or_default() += wh;
+        if estimated {
+            self.estimated.insert(date);
+        }
+        self.dirty = true;
+        let cutoff = date - chrono::Duration::days(DAILY_KEEP_DAYS);
+        while let Some((&oldest, _)) = self.days.first_key_value() {
+            if oldest >= cutoff {
+                break;
+            }
+            self.days.remove(&oldest);
+            self.estimated.remove(&oldest);
+        }
+    }
+
+    pub(crate) fn today(&self) -> f64 {
+        self.days.get(&Local::now().date_naive()).copied().unwrap_or(0.0)
+    }
+
+    pub(crate) fn today_estimated(&self) -> bool {
+        self.estimated.contains(&Local::now().date_naive())
+    }
+
+    pub(crate) fn day(&self, date: NaiveDate) -> f64 {
+        self.days.get(&date).copied().unwrap_or(0.0)
+    }
+
+    /// 最早一条记录的日期；还没有记录时为 None。
+    pub(crate) fn first(&self) -> Option<NaiveDate> {
+        self.days.keys().next().copied()
+    }
+
+    /// 指定月份的 Wh 合计。
+    pub(crate) fn month_total(&self, month: NaiveDate) -> f64 {
+        let first = NaiveDate::from_ymd_opt(month.year(), month.month(), 1).expect("月初");
+        let next = first.checked_add_months(chrono::Months::new(1)).expect("下月 1 号");
+        (0..next.signed_duration_since(first).num_days())
+            .map(|offset| self.day(first + chrono::Duration::days(offset)))
+            .sum()
+    }
+
+    /// 当月从 1 号到月末的 Wh；没有记录的日子补 0，未来日期也留空位。
+    pub(crate) fn month(&self) -> Vec<(NaiveDate, f64)> {
+        let today = Local::now().date_naive();
+        let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).expect("当月 1 号");
+        let next = if today.month() == 12 {
+            NaiveDate::from_ymd_opt(today.year() + 1, 1, 1)
+        } else {
+            NaiveDate::from_ymd_opt(today.year(), today.month() + 1, 1)
+        }
+        .expect("下月 1 号");
+        (0..next.signed_duration_since(first).num_days())
+            .map(|offset| {
+                let date = first + chrono::Duration::days(offset);
+                (date, self.day(date))
+            })
+            .collect()
+    }
+
+    fn save_to(&mut self, path: &std::path::Path, force: bool) {
+        if !self.loaded || !self.dirty {
+            return;
+        }
+        if !force && self.saved_at.is_some_and(|at| at.elapsed() < DAILY_SAVE_INTERVAL) {
+            return;
+        }
+        self.saved_at = Some(Instant::now());
+        self.estimated.retain(|date| self.days.contains_key(date));
+        let mut pairs: Vec<(String, String)> = self
+            .days
+            .iter()
+            .map(|(date, wh)| (date.format("%Y-%m-%d").to_string(), format!("{wh:.6}")))
+            .collect();
+        pairs.extend(
+            self.estimated
+                .iter()
+                .map(|date| (format!("{}.est", date.format("%Y-%m-%d")), "1".to_string())),
+        );
+        if crate::model::write_kv(path, &pairs).is_ok() {
+            self.dirty = false;
+        }
+    }
+
+    fn save(&mut self, force: bool) {
+        self.save_to(&crate::model::config_dir().join(DAILY_FILE), force);
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Monitor {
     pub latest: Reading,
     pub history: VecDeque<(Instant, Reading)>,
@@ -487,6 +622,8 @@ pub(crate) struct Monitor {
     pub energy_wh: f64,
     /// 累计值里是否混入了已知部件估算。
     pub energy_estimated: bool,
+    /// 跨重启的每日累计电量。
+    pub daily: DailyEnergy,
     energy_at: Option<Instant>,
     /// 岛内正在看的页面；切到别的页面或点常驻指标时清空，下次展开回到设置里选的页面。
     pub view: Option<View>,
@@ -562,33 +699,38 @@ impl Monitor {
                     self.history.clear();
                 }
                 self.energy_at = None;
+                self.daily.save(true);
                 return;
             }
             let worker = self.worker.get_or_insert_with(|| Worker::start(ctx.clone(), visible));
             worker.visible.store(visible, std::sync::atomic::Ordering::Relaxed);
             worker.detail.store(detail, std::sync::atomic::Ordering::Relaxed);
+            self.daily.ensure_loaded();
             let mut queue = worker.samples.lock().unwrap();
             let Some((_, last)) = queue.back() else {
                 return;
             };
+            let today = Local::now().date_naive();
             let previous = std::mem::replace(&mut self.latest, last.clone());
             self.latest.keep_lists(previous);
             let now = Instant::now();
             let mut previous_at = self.energy_at;
             for (at, reading) in queue.drain(..) {
                 if let Some(previous_at) = previous_at {
-                    add_energy_sample(
+                    let added = add_energy_sample(
                         &mut self.energy_wh,
                         &mut self.energy_estimated,
                         reading.power_total,
                         reading.power_total_source,
                         at.saturating_duration_since(previous_at),
                     );
+                    self.daily.add(today, added, reading.power_total_source == PowerSource::Components);
                 }
                 previous_at = Some(at);
                 self.history.push_back((at, reading));
             }
             self.energy_at = previous_at;
+            self.daily.save(false);
             while self
                 .history
                 .front()
@@ -599,6 +741,12 @@ impl Monitor {
         }
         #[cfg(not(windows))]
         let _ = (enabled, visible, detail, ctx);
+    }
+}
+
+impl Drop for Monitor {
+    fn drop(&mut self) {
+        self.daily.save(true);
     }
 }
 
@@ -620,11 +768,11 @@ mod tests {
     #[test]
     fn collapsed_readings_keep_the_last_program_lists() {
         let program = |name: &str| Process { name: name.into(), cpu: 1., memory: 1, ..Default::default() };
-        let open = Reading { by_cpu: vec![program("a")], by_memory: vec![program("b")], process_cpu_sum: Some(7.), memory_cache: Some(5), ..Default::default() };
+        let open = Reading { by_cpu: vec![program("a")], by_memory: vec![program("b")], process_power_sum: Some(7.), memory_cache: Some(5), ..Default::default() };
         let mut collapsed = Reading::default();
         collapsed.keep_lists(open.clone());
         assert_eq!(
-            (collapsed.by_cpu.clone(), collapsed.by_memory.clone(), collapsed.process_cpu_sum, collapsed.memory_cache),
+            (collapsed.by_cpu.clone(), collapsed.by_memory.clone(), collapsed.process_power_sum, collapsed.memory_cache),
             (open.by_cpu.clone(), open.by_memory.clone(), Some(7.), Some(5))
         );
         let mut warming = Reading { by_memory: vec![program("c")], ..Default::default() };
@@ -660,7 +808,8 @@ mod tests {
     fn energy_accumulates_only_short_sampling_gaps() {
         let mut wh = 0.;
         let mut estimated = false;
-        add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(1));
+        let added = add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(1));
+        assert!((added - 60. / 3600.).abs() < 1e-9);
         assert!((wh - 60. / 3600.).abs() < 1e-9);
         assert!(!estimated);
 
@@ -669,9 +818,31 @@ mod tests {
         assert!(estimated);
 
         let before = wh;
-        add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(6));
-        add_energy_sample(&mut wh, &mut estimated, None, PowerSource::Platform, Duration::from_secs(1));
+        assert_eq!(add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(6)), 0.);
+        assert_eq!(add_energy_sample(&mut wh, &mut estimated, None, PowerSource::Platform, Duration::from_secs(1)), 0.);
         assert_eq!(wh, before);
+    }
+
+    #[test]
+    fn daily_energy_round_trips() {
+        let path = std::env::temp_dir().join(format!("daozai-power-daily-{}.txt", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut daily = DailyEnergy::load_from(&path);
+        let day = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        daily.add(day, 100., false);
+        daily.add(day, 50., true);
+        daily.add(day + chrono::Duration::days(1), 25., false);
+        assert_eq!(daily.days.get(&day), Some(&150.));
+        assert!(daily.estimated.contains(&day));
+        daily.save_to(&path, true);
+        let loaded = DailyEnergy::load_from(&path);
+        assert_eq!(loaded.days, daily.days);
+        assert_eq!(loaded.estimated, daily.estimated);
+        let month = loaded.month();
+        assert!(month.len() >= 28);
+        assert_eq!(month[0].0.format("%d").to_string(), "01");
+        assert!(month.iter().any(|(date, _)| *date == Local::now().date_naive()));
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

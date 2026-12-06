@@ -76,6 +76,18 @@ fn settings_every_tab_renders_with_modules_on_and_off(){
     }
 }
 
+/// 功耗设置页不再提供展开页选择，改为当月用电日历。
+#[test]
+fn power_settings_show_month_calendar_without_view_switch(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let texts=settings_text(crate::island::extras::SETTINGS_TAB_POWER);
+    assert!(texts.iter().any(|text|text=="用电记录"));
+    assert!(!texts.iter().any(|text|text=="展开页"));
+    assert!(texts.iter().any(|text|text.ends_with(" 年")),"缺少年份选择");
+    assert!(texts.iter().any(|text|text.ends_with(" 月")),"缺少月份选择");
+    assert!(texts.iter().any(|text|text.contains(" kWh · ")),"缺少月度合计");
+}
+
 /// Windows 通知的系统开关放在提醒页：开启即自动监听，胶囊显示监听状态。
 #[test]
 fn reminder_windows_section_has_system_switch_and_listener_chip(){

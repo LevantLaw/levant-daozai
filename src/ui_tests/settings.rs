@@ -1103,8 +1103,16 @@ fn settings_gallery(){
     let (w,hgt)=(width,2400.0f32);
     let scale=1.5f32;
     for (mode,dark) in [(SettingsTheme::Dark,true),(SettingsTheme::Light,false)] {
-        for tab in [0usize,16,14,6,15,2,3,4,5,17,1,7,8,11,12,9] {
+        for tab in [0usize,16,14,6,15,2,3,4,5,17,1,7,8,11,12,9,crate::island::extras::SETTINGS_TAB_POWER] {
             let mut h=H::new();h.app.open_settings();h.ctx.set_embed_viewports(false);
+            if tab==crate::island::extras::SETTINGS_TAB_POWER {
+                use chrono::Datelike;
+                let today=chrono::Local::now().date_naive();
+                let first=chrono::NaiveDate::from_ymd_opt(today.year(),today.month(),1).unwrap();
+                let history:String=(0..today.day()).map(|i|{let date=first+chrono::Duration::days(i64::from(i));let wh=60.0+((i*47)%260) as f64;format!("{}={wh:.1}\n",date.format("%Y-%m-%d"))}).collect();
+                std::fs::create_dir_all(crate::model::config_dir()).unwrap();
+                std::fs::write(crate::model::config_dir().join("power-daily.txt"),history).unwrap();
+            }
             h.quota_accounts(2);
             h.app.settings.settings_theme=mode;h.app.settings_tab=tab;
             if tab==6 {

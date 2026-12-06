@@ -6,6 +6,7 @@
 //!   %APPDATA%\Daozai\todo.txt
 //!   %APPDATA%\Daozai\water.txt      -> bottle=<ml> / goal=<ml> / start=YYYY-MM-DD
 //!   %APPDATA%\Daozai\shelf.txt      -> 置物清单（每行一个绝对路径）
+//!   %APPDATA%\Daozai\power-daily.txt -> YYYY-MM-DD=<Wh>（每日累计电量）
 //!
 //! 设置环境变量 `DAOZAI_DATA_DIR` 可把以上目录整体改到别处（用于与已安装的
 //! 原工具并存、或跑测试时不碰真实数据）。

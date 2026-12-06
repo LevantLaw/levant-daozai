@@ -90,7 +90,7 @@ impl Sampler {
         let power = self.power.read(now);
         r.power_cpu = power.cpu;
         r.power_gpu = power.gpu;
-        r.power_ram = power.ram;
+        (r.power_ram, r.power_ram_estimated) = ram_power(power.ram);
         let next = interfaces();
         if let (Some((prev_at, prev)), Some((cur, _))) = (&self.net, &next) {
             r.network = net_rates(prev, cur, now.duration_since(*prev_at).as_secs_f64());
@@ -190,8 +190,6 @@ impl Sampler {
             let warm = elapsed.is_some();
             self.processes = Some((now, times));
             let mut programs: Vec<_> = programs.into_values().filter(|p| !p.name.is_empty()).collect();
-            r.process_cpu_sum = warm.then(|| programs.iter().map(|p| p.cpu).sum());
-            r.process_gpu_sum = warm.then(|| programs.iter().map(|p| p.gpu).sum());
             r.process_gpu_available = gpu_available;
             for program in &mut programs {
                 program.power = process_power(
@@ -312,6 +310,14 @@ impl PowerSampler {
 
 fn reportable_watts(value: Option<f32>) -> Option<f32> {
     value.filter(|watts| watts.is_finite() && *watts >= 0.05)
+}
+
+/// DRAM 传感器不可用时按 WattSeal 的固定 5 W 估算，界面据此标「估」。
+fn ram_power(dram: Option<f32>) -> (Option<f32>, bool) {
+    match dram {
+        Some(watts) => (Some(watts), false),
+        None => (Some(5.0), true),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -1437,6 +1443,12 @@ mod tests {
         assert_eq!(reportable_watts(Some(0.)), None);
         assert_eq!(reportable_watts(Some(0.04)), None);
         assert_eq!(reportable_watts(Some(0.05)), Some(0.05));
+    }
+
+    #[test]
+    fn ram_without_dram_sensor_uses_five_watt_estimate() {
+        assert_eq!(ram_power(None), (Some(5.0), true));
+        assert_eq!(ram_power(Some(2.5)), (Some(2.5), false));
     }
 
     #[test]
