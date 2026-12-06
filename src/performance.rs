@@ -175,14 +175,156 @@ impl View {
     }
 }
 
+/// 功耗页里的两个视图。
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PowerView {
+    #[default]
+    System,
+    Process,
+}
+
+impl PowerView {
+    pub(crate) const ALL: [Self; 2] = [Self::System, Self::Process];
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Process => "process",
+        }
+    }
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::System => "系统功耗",
+            Self::Process => "进程功耗",
+        }
+    }
+    pub(crate) fn parse(key: &str) -> Self {
+        Self::ALL.into_iter().find(|view| view.key() == key).unwrap_or_default()
+    }
+}
+
+/// 电费币种。默认价格只给有公开预设的币种，其余币种沿用当前输入值。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerCurrency {
+    #[default]
+    Cny,
+    Usd,
+    Eur,
+    Gbp,
+    Aud,
+    Inr,
+    Brl,
+    Chf,
+}
+
+impl PowerCurrency {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Cny,
+        Self::Usd,
+        Self::Eur,
+        Self::Gbp,
+        Self::Aud,
+        Self::Inr,
+        Self::Brl,
+        Self::Chf,
+    ];
+
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Cny => "CNY",
+            Self::Usd => "USD",
+            Self::Eur => "EUR",
+            Self::Gbp => "GBP",
+            Self::Aud => "AUD",
+            Self::Inr => "INR",
+            Self::Brl => "BRL",
+            Self::Chf => "CHF",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Cny => "人民币 CNY",
+            Self::Usd => "美元 USD",
+            Self::Eur => "欧元 EUR",
+            Self::Gbp => "英镑 GBP",
+            Self::Aud => "澳元 AUD",
+            Self::Inr => "印度卢比 INR",
+            Self::Brl => "巴西雷亚尔 BRL",
+            Self::Chf => "瑞士法郎 CHF",
+        }
+    }
+
+    pub(crate) fn symbol(self) -> &'static str {
+        match self {
+            Self::Cny => "¥",
+            Self::Usd => "$",
+            Self::Eur => "€",
+            Self::Gbp => "£",
+            Self::Aud => "A$",
+            Self::Inr => "₹",
+            Self::Brl => "R$",
+            Self::Chf => "CHF",
+        }
+    }
+
+    /// WattSeal 2026 年预设中的居民电价初始值，单位：当地货币/kWh。
+    pub(crate) fn default_price(self) -> f64 {
+        match self {
+            Self::Cny => 0.51,
+            Self::Usd => 0.19,
+            Self::Eur => 0.35,
+            Self::Gbp => 0.30,
+            Self::Aud => 0.36,
+            Self::Inr => 7.33,
+            Self::Brl => 2.37,
+            Self::Chf => 0.30,
+        }
+    }
+
+    pub(crate) fn parse(key: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|currency| currency.key().eq_ignore_ascii_case(key))
+            .unwrap_or_default()
+    }
+}
+
+/// 系统功耗总计的来源。`Components` 是已知部件相加，不是墙插或平台总功率。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PowerSource {
+    #[default]
+    None,
+    /// EMI 的 PSYS 平台功耗。
+    Platform,
+    /// 笔记本电池放电功率。
+    Battery,
+    /// CPU、GPU、内存、磁盘、网络相加。
+    Components,
+}
+
+impl PowerSource {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::None => "无数据",
+            Self::Platform => "平台实测",
+            Self::Battery => "电池放电",
+            Self::Components => "部件（估）",
+        }
+    }
+}
+
 /// 一个程序（同名进程合并）在最近一秒的处理器占用和私有内存。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Process {
     pub name: String,
     pub cpu: f32,
+    /// 逐进程 GPU 引擎占用；没有 PDH 计数器时为 0。
+    pub gpu: f32,
     pub memory: u64,
     /// 最近一秒的读写字节数（文件、管道等全部读写，不只磁盘）。
     pub io: f32,
+    /// 按系统 CPU/GPU 占用分摊后的估算功耗。
+    pub power: Option<f32>,
     /// 同名进程里内存最多的那个进程号，用来找程序文件取图标。
     pub pid: usize,
     /// 程序图标（32 px），取不到时为空，界面画首字母。
@@ -225,14 +367,80 @@ pub(crate) struct Reading {
     /// 当前网卡的链路速率（比特每秒）与网卡启用以来的累计收发字节。
     pub link_speed: Option<u64>,
     pub net_total: Option<[u64; 2]>,
+    /// 处理器封装功耗、显卡功耗与已知部件合计，单位 W。
+    pub power_cpu: Option<f32>,
+    pub power_gpu: Option<f32>,
+    /// 内存功耗：只使用 RAPL DRAM 实测值。
+    pub power_ram: Option<f32>,
+    /// 磁盘和网卡功耗按吞吐估算。
+    pub power_disk: Option<f32>,
+    pub power_network: Option<f32>,
+    /// 平台总功耗减去已知部件后的剩余；只有总计来自 PSYS 或电池时才有。
+    pub power_other: Option<f32>,
+    pub power_total: Option<f32>,
+    pub power_total_source: PowerSource,
+    /// 展开页统计到的全部程序 CPU 占用之和，用来显示进程表覆盖了多少系统 CPU。
+    pub process_cpu_sum: Option<f32>,
+    pub process_gpu_sum: Option<f32>,
+    /// 逐进程 GPU 计数器是否可用；不可用时界面显示 —，不能把缺失当成 0%。
+    pub process_gpu_available: bool,
+    /// 全部程序分摊到的功耗之和。
+    pub process_power_sum: Option<f32>,
     /// 展开页打开时才统计的程序排行。
     pub by_cpu: Vec<Process>,
     pub by_memory: Vec<Process>,
     pub by_io: Vec<Process>,
+    pub by_power: Vec<Process>,
     pub volumes: Vec<Volume>,
 }
 /// 详情列表最多列几名程序：总览只看前四，CPU、内存详情可以滚动看完这些。
 pub(crate) const LIST_LEN: usize = 10;
+/// 程序功耗：先按系统 CPU/GPU 占用把计算功耗分给程序，再按计算功耗占总功耗的
+/// 比例放大到整机口径。系统总计是已知部件相加时，结果仍是估算。
+pub(crate) fn process_power(
+    cpu_w: Option<f32>,
+    gpu_w: Option<f32>,
+    total_w: Option<f32>,
+    system_cpu: Option<f32>,
+    system_gpu: Option<f32>,
+    process_cpu: f32,
+    process_gpu: f32,
+) -> Option<f32> {
+    let cpu_w = cpu_w.filter(|w| w.is_finite() && *w >= 0.);
+    let gpu_w = gpu_w.filter(|w| w.is_finite() && *w >= 0.);
+    let compute = cpu_w.unwrap_or(0.) + gpu_w.unwrap_or(0.);
+    let total = total_w.filter(|w| w.is_finite() && *w >= 0.)?;
+    if compute <= 0. || total <= 0. {
+        return Some(0.);
+    }
+    let cpu_share = system_cpu
+        .filter(|v| v.is_finite() && *v > 0.)
+        .map_or(0., |system| (process_cpu / system).clamp(0., 1.));
+    let gpu_share = system_gpu
+        .filter(|v| v.is_finite() && *v > 0.)
+        .map_or(0., |system| (process_gpu / system).clamp(0., 1.));
+    let energy = (cpu_share * cpu_w.unwrap_or(0.) + gpu_share * gpu_w.unwrap_or(0.)).min(compute);
+    Some((energy / compute * total).clamp(0., total))
+}
+
+/// 按相邻采样的时间差累计电量；暂停或断档超过 5 秒时不把缺口算进去。
+#[cfg(windows)]
+fn add_energy_sample(
+    total_wh: &mut f64,
+    estimated: &mut bool,
+    watts: Option<f32>,
+    source: PowerSource,
+    elapsed: Duration,
+) {
+    if elapsed.is_zero() || elapsed > Duration::from_secs(5) {
+        return;
+    }
+    let Some(watts) = watts.filter(|watts| watts.is_finite() && *watts > 0.) else {
+        return;
+    };
+    *total_wh += f64::from(watts) * elapsed.as_secs_f64() / 3600.;
+    *estimated |= source == PowerSource::Components;
+}
 
 impl Reading {
     /// 程序排行、内存构成和分区只在展开页显示时才统计。岛收起后、或刚展开还没算出新一轮时，
@@ -242,6 +450,11 @@ impl Reading {
             self.by_memory = previous.by_memory;
             self.by_cpu = previous.by_cpu;
             self.by_io = previous.by_io;
+            self.by_power = previous.by_power;
+            self.process_cpu_sum = self.process_cpu_sum.or(previous.process_cpu_sum);
+            self.process_gpu_sum = self.process_gpu_sum.or(previous.process_gpu_sum);
+            self.process_gpu_available = previous.process_gpu_available;
+            self.process_power_sum = self.process_power_sum.or(previous.process_power_sum);
             self.memory_cache = self.memory_cache.or(previous.memory_cache);
             self.memory_kernel = self.memory_kernel.or(previous.memory_kernel);
             if self.volumes.is_empty() {
@@ -251,6 +464,11 @@ impl Reading {
             // 刚开始统计的第一秒只有内存，CPU 和读写要两次采样才算得出。
             self.by_cpu = previous.by_cpu;
             self.by_io = previous.by_io;
+            self.by_power = previous.by_power;
+            self.process_cpu_sum = self.process_cpu_sum.or(previous.process_cpu_sum);
+            self.process_gpu_sum = self.process_gpu_sum.or(previous.process_gpu_sum);
+            self.process_gpu_available |= previous.process_gpu_available;
+            self.process_power_sum = self.process_power_sum.or(previous.process_power_sum);
         }
     }
 
@@ -265,6 +483,11 @@ impl Reading {
 pub(crate) struct Monitor {
     pub latest: Reading,
     pub history: VecDeque<(Instant, Reading)>,
+    /// 本次运行累计电量（Wh）；模块关闭期间不计入。
+    pub energy_wh: f64,
+    /// 累计值里是否混入了已知部件估算。
+    pub energy_estimated: bool,
+    energy_at: Option<Instant>,
     /// 岛内正在看的页面；切到别的页面或点常驻指标时清空，下次展开回到设置里选的页面。
     pub view: Option<View>,
     /// 最近看过的详情页，退回总览的过渡里继续画它。
@@ -338,6 +561,7 @@ impl Monitor {
                     self.latest = Reading::default();
                     self.history.clear();
                 }
+                self.energy_at = None;
                 return;
             }
             let worker = self.worker.get_or_insert_with(|| Worker::start(ctx.clone(), visible));
@@ -350,7 +574,21 @@ impl Monitor {
             let previous = std::mem::replace(&mut self.latest, last.clone());
             self.latest.keep_lists(previous);
             let now = Instant::now();
-            self.history.extend(queue.drain(..));
+            let mut previous_at = self.energy_at;
+            for (at, reading) in queue.drain(..) {
+                if let Some(previous_at) = previous_at {
+                    add_energy_sample(
+                        &mut self.energy_wh,
+                        &mut self.energy_estimated,
+                        reading.power_total,
+                        reading.power_total_source,
+                        at.saturating_duration_since(previous_at),
+                    );
+                }
+                previous_at = Some(at);
+                self.history.push_back((at, reading));
+            }
+            self.energy_at = previous_at;
             while self
                 .history
                 .front()
@@ -382,16 +620,77 @@ mod tests {
     #[test]
     fn collapsed_readings_keep_the_last_program_lists() {
         let program = |name: &str| Process { name: name.into(), cpu: 1., memory: 1, ..Default::default() };
-        let open = Reading { by_cpu: vec![program("a")], by_memory: vec![program("b")], memory_cache: Some(5), ..Default::default() };
+        let open = Reading { by_cpu: vec![program("a")], by_memory: vec![program("b")], process_cpu_sum: Some(7.), memory_cache: Some(5), ..Default::default() };
         let mut collapsed = Reading::default();
         collapsed.keep_lists(open.clone());
-        assert_eq!((collapsed.by_cpu.clone(), collapsed.by_memory.clone(), collapsed.memory_cache), (open.by_cpu.clone(), open.by_memory.clone(), Some(5)));
+        assert_eq!(
+            (collapsed.by_cpu.clone(), collapsed.by_memory.clone(), collapsed.process_cpu_sum, collapsed.memory_cache),
+            (open.by_cpu.clone(), open.by_memory.clone(), Some(7.), Some(5))
+        );
         let mut warming = Reading { by_memory: vec![program("c")], ..Default::default() };
         warming.keep_lists(open.clone());
         assert_eq!((warming.by_memory[0].name.as_str(), warming.by_cpu.clone()), ("c", open.by_cpu.clone()));
         let mut fresh = Reading { by_memory: vec![program("c")], by_cpu: vec![program("d")], ..Default::default() };
         fresh.keep_lists(open);
         assert_eq!(fresh.by_cpu[0].name, "d");
+    }
+
+    #[test]
+    fn power_view_has_two_named_modes() {
+        assert_eq!(PowerView::ALL.len(), 2);
+        assert_eq!(PowerView::System.label(), "系统功耗");
+        assert_eq!(PowerView::Process.label(), "进程功耗");
+        for view in PowerView::ALL {
+            assert_eq!(PowerView::parse(view.key()), view);
+        }
+        assert_eq!(PowerView::parse("unknown"), PowerView::System);
+    }
+
+    #[test]
+    fn power_currency_round_trips_and_has_a_default_price() {
+        for currency in PowerCurrency::ALL {
+            assert_eq!(PowerCurrency::parse(currency.key()), currency);
+            assert!(currency.default_price() > 0.);
+        }
+        assert_eq!(PowerCurrency::default(), PowerCurrency::Cny);
+        assert_eq!(PowerCurrency::parse("unknown"), PowerCurrency::Cny);
+    }
+
+    #[test]
+    fn energy_accumulates_only_short_sampling_gaps() {
+        let mut wh = 0.;
+        let mut estimated = false;
+        add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(1));
+        assert!((wh - 60. / 3600.).abs() < 1e-9);
+        assert!(!estimated);
+
+        add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Components, Duration::from_secs(1));
+        assert!((wh - 120. / 3600.).abs() < 1e-9);
+        assert!(estimated);
+
+        let before = wh;
+        add_energy_sample(&mut wh, &mut estimated, Some(60.), PowerSource::Platform, Duration::from_secs(6));
+        add_energy_sample(&mut wh, &mut estimated, None, PowerSource::Platform, Duration::from_secs(1));
+        assert_eq!(wh, before);
+    }
+
+    #[test]
+    fn process_power_is_shared_from_cpu_and_gpu() {
+        assert_eq!(
+            process_power(Some(40.), Some(20.), Some(100.), Some(50.), Some(100.), 25., 50.),
+            Some(50.)
+        );
+        assert_eq!(
+            process_power(Some(40.), None, Some(100.), Some(50.), None, 25., 0.),
+            Some(50.)
+        );
+        assert_eq!(
+            process_power(Some(40.), Some(20.), Some(100.), Some(50.), Some(100.), 80., 200.),
+            Some(100.)
+        );
+        assert_eq!(process_power(Some(40.), Some(20.), None, Some(50.), Some(100.), 25., 50.), None);
+        assert_eq!(process_power(None, None, Some(100.), Some(50.), None, 25., 0.), Some(0.));
+        assert_eq!(process_power(Some(40.), None, Some(0.), Some(50.), None, 25., 0.), Some(0.));
     }
 
     #[test]

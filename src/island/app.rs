@@ -219,7 +219,7 @@ pub struct App {
     pub(crate) page_dir: f32,
     pub(crate) page_t0: f64,
     pub(crate) slide: Spring,
-    pub(crate) dots: [Spring; 13],
+    pub(crate) dots: [Spring; 14],
     pub(crate) wheel_delta: f32,
     pub(crate) wheel_at: f64,
     pub(crate) wheel_page_at: f64,
@@ -299,7 +299,7 @@ pub struct App {
     pub(crate) settings_tab:usize,
     pub(crate) settings_category:usize,
     /// 功能页面拖动后的草稿顺序；点「保存」才写入设置。
-    pub(crate) pending_page_order:Option<[usize;13]>,
+    pub(crate) pending_page_order:Option<[usize;14]>,
     pub messenger_statuses:std::collections::HashMap<Messenger,String>,
     pub(crate) notification_apps:model::NotificationApps,
     pub(crate) subpage:Option<usize>,
@@ -911,6 +911,7 @@ impl App {
             WINDOWS_PAGE => ("Windows", "通知", theme::CYAN),
             CLIPBOARD_PAGE => ("剪贴", "板", theme::BLUE),
             PERFORMANCE_PAGE => ("系统", "性能", crate::performance::ui::CPU_COLOR),
+            POWER_PAGE => return,
             8 if self.weather.solar_open => ("日出", "日落", theme::YELLOW),
             8 => ("当地", "天气", theme::CYAN),
             _ => ("岛仔", "设置", theme::WHITE),
@@ -985,6 +986,7 @@ impl App {
             CALENDAR_PAGE => self.page_calendar(c,env),
             CLIPBOARD_PAGE => self.page_clipboard(c,env,cmds),
             PERFORMANCE_PAGE => self.page_performance(c),
+            POWER_PAGE => self.page_power(c),
             _ => self.page_settings(c),
         }
     }

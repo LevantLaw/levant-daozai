@@ -25,8 +25,8 @@ fn v0649_settings_and_mail_accounts_survive_upgrade(){
         for line in legacy.lines().filter(|line|!line.starts_with("visible_pages=")&&!line.starts_with("page_order=")
             &&!line.starts_with("minimal=")&&!line.starts_with("system_hud=")){assert!(saved.lines().any(|value|value==line),"升级保存不能改变旧设置：{line}");}
         for key in ["hud_volume=0","hud_power=0","hud_network=0","hud_keyboard=0"]{assert!(saved.lines().any(|value|value==key),"旧总开关应迁移到四项独立设置：{key}");}
-        assert!(saved.lines().any(|value|value=="visible_pages=1011111111110"),"旧页面开关应保留，并默认开启天气页、AI 会话页、Windows 通知页与剪贴板页；系统性能默认关闭");
-        assert!(saved.lines().any(|value|value=="page_order=5,2,0,1,3,11,4,6,7,8,12,9,10"),"旧顺序应保留，并把天气页、AI 会话页、Windows 通知页接在最后，剪贴板接在置物架后，系统性能接在天气后");
+        assert!(saved.lines().any(|value|value=="visible_pages=10111111111101"),"旧页面开关应保留，并默认开启天气页、AI 会话页、Windows 通知页、剪贴板页与功耗页；系统性能默认关闭");
+        assert!(saved.lines().any(|value|value=="page_order=5,2,0,1,3,11,4,6,7,8,12,13,9,10"),"旧顺序应保留，并把天气页、AI 会话页、Windows 通知页接在最后，剪贴板接在置物架后，系统性能与功耗接在天气后");
     }
     std::fs::write(directory.join("mail-accounts.json"),br#"[{"email":"OldUser@qq.com","provider":"qq","enabled":true},{"email":"old@icloud.com","provider":"icloud","enabled":false}]"#).unwrap();
     let accounts=crate::mail::load_accounts();

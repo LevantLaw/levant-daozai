@@ -17,6 +17,37 @@ fn arrows_and_dots_switch_pages() {
     h.click(H::local(398.0, 68.0));
     assert_eq!(h.app.page, 2);
 }
+#[test]
+fn power_page_has_two_tabs_and_keeps_hardware_separate() {
+    use crate::performance::PowerView;
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.set_page_visible(crate::island::POWER_PAGE, true);
+    h.app.settings.power_view = PowerView::System;
+    h.app.show_page(crate::island::POWER_PAGE);
+    h.hover(Pos2::new(WIN_W / 2.0, 12.0), 1.0);
+    for _ in 0..30 {
+        h.frame(vec![]);
+    }
+    assert_eq!(h.app.page, crate::island::POWER_PAGE);
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "系统功耗")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "进程功耗")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "磁盘（估）")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "网络（估）")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "其他（估）")));
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("整机本次运行"))));
+
+    let process = h
+        .ctx
+        .read_response(egui::Id::new(("card", true, ("power-tab", 1))))
+        .expect("功耗页应有两个切换按钮")
+        .rect
+        .center();
+    h.click(process);
+    assert_eq!(h.app.settings.power_view, PowerView::Process);
+    for _ in 0..30 { h.frame(vec![]); }
+    assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "功耗（估）")));
+}
 
 #[test]
 fn page_arrows_stay_at_same_position_across_pages_and_docks() {
@@ -69,7 +100,7 @@ fn wheel_navigation_reaches_every_page_in_both_directions(){
     h.app.shelf.items.clear();h.app.todos.items.clear();
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
     h.hover(H::local(210.0,18.0),0.3);
-    for (delta,pages) in [(-40.0,[1,2,3,11,4,5,6,7,8,9,10,0]),(40.0,[10,9,8,7,6,5,4,11,3,2,1,0])] {
+    for (delta,pages) in [(-40.0,[1,2,3,11,4,5,6,7,8,13,9,10,0]),(40.0,[10,9,13,8,7,6,5,4,11,3,2,1,0])] {
         for page in pages {
             h.wheel(delta);
             assert_eq!(h.app.page,page,"滚轮翻页不能被空的置物架或待办卡住");
@@ -198,7 +229,7 @@ fn wheel_handles_small_deltas_without_skipping_pages_on_bursts(){
 fn page_visibility_is_saved_and_sets_the_starting_page() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
-    assert_eq!(h.app.settings.visible_pages,[true,true,true,true,true,true,true,true,true,true,true,true,false]);
+    assert_eq!(h.app.settings.visible_pages,[true,true,true,true,true,true,true,true,true,true,true,true,false,true]);
     assert!(h.app.settings.show_battery);
     h.app.settings.show_battery=false;
     h.app.set_page_visible(0,false);
@@ -206,26 +237,40 @@ fn page_visibility_is_saved_and_sets_the_starting_page() {
     h.app.settings.save();
     let settings=crate::model::Settings::load();
     assert!(!settings.show_battery);
-    assert_eq!(settings.visible_pages,[false,true,true,false,true,true,true,true,true,true,true,true,false]);
+    assert_eq!(settings.visible_pages,[false,true,true,false,true,true,true,true,true,true,true,true,false,true]);
     let restarted=App::new(&h.ctx,Options{fetch_lyrics:false,pet_idle:1e9});
     assert_eq!(restarted.page(),1);
     assert_eq!(restarted.settings.visible_pages,settings.visible_pages);
     assert!(!restarted.settings.show_battery);
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=000000\n").unwrap();
-    assert_eq!(crate::model::Settings::load().visible_pages,[true,false,false,false,false,false,false,false,false,false,false,false,false]);
+    assert_eq!(crate::model::Settings::load().visible_pages,[true,false,false,false,false,false,false,false,false,false,false,false,false,false]);
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=1000000\n").unwrap();
     let legacy=crate::model::Settings::load();
-    assert_eq!(legacy.visible_pages,[true,false,false,false,false,false,false,true,true,true,true,true,false],"旧版页面开关应保留，并开启新增的日程页、天气页、AI 会话页、Windows 通知页与剪贴板页；系统性能默认关闭");
-    assert_eq!(legacy.hidden_settings_pages,[false;13],"旧版关闭的页面应保留设置入口");
+    assert_eq!(legacy.visible_pages,[true,false,false,false,false,false,false,true,true,true,true,true,false,true],"旧版页面开关应保留，并开启新增的日程页、天气页、AI 会话页、Windows 通知页与剪贴板页；系统性能默认关闭");
+    assert_eq!(legacy.hidden_settings_pages,[false;14],"旧版关闭的页面应保留设置入口");
     std::fs::write(crate::model::config_dir().join("settings.txt"),"visible_pages=invalid\n").unwrap();
-    assert_eq!(crate::model::Settings::load().visible_pages,[true,true,true,true,true,true,true,true,true,true,true,true,false]);
+    assert_eq!(crate::model::Settings::load().visible_pages,[true,true,true,true,true,true,true,true,true,true,true,true,false,true]);
+}
+
+#[test]
+fn power_cost_settings_are_saved() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    assert_eq!(h.app.settings.power_currency,crate::performance::PowerCurrency::Cny);
+    assert_eq!(h.app.settings.power_price_per_kwh,0.51);
+    h.app.settings.power_currency=crate::performance::PowerCurrency::Usd;
+    h.app.settings.power_price_per_kwh=0.27;
+    h.app.settings.save();
+    let settings=crate::model::Settings::load();
+    assert_eq!(settings.power_currency,crate::performance::PowerCurrency::Usd);
+    assert_eq!(settings.power_price_per_kwh,0.27);
 }
 
 #[test]
 fn page_visibility_skips_hidden_pages_in_every_navigation_control() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
-    for page in [1,3,4,6,7,8,9,10,11,12] {h.app.set_page_visible(page,false);}
+    for page in [1,3,4,6,7,8,9,10,11,12,13] {h.app.set_page_visible(page,false);}
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
     for expected in [2,5,0] {
         h.click(H::local(398.0,68.0));
@@ -254,7 +299,7 @@ fn page_visibility_moves_away_from_hidden_page_and_keeps_one_page() {
     h.app.set_page_visible(4,false);
     assert_eq!(h.app.page,0);
     assert!(!h.app.is_editing());
-    for page in [0,1,3,5,6,7,8,9,10,11,12] {h.app.set_page_visible(page,false);}
+    for page in [0,1,3,5,6,7,8,9,10,11,12,13] {h.app.set_page_visible(page,false);}
     assert_eq!(h.app.page,2);
     h.app.set_page_visible(2,false);
     assert!(h.app.settings.visible_pages[2],"不能关闭最后一个页面");

@@ -63,12 +63,13 @@ impl App {
         let bell=(self.t<self.notification_bell_until||self.windows_unread)&&!self.compact_notices();
         self.resident_power=(env.battery,env.charging);
         let performance_bar=self.performance_on_bar();
+        let power_open=self.open && self.page==POWER_PAGE;
         let performance_visible=!env.fullscreen_hidden && !env.screen_locked
-            && (if self.open {self.page==PERFORMANCE_PAGE} else {performance_bar && self.notice.is_none() && !self.island_lyrics_active()});
-        let performance_detail=performance_visible && self.open && self.page==PERFORMANCE_PAGE;
-        self.performance.tick(self.module_on(PERFORMANCE_PAGE),performance_visible,performance_detail,&ctx);
+            && (if self.open {self.page==PERFORMANCE_PAGE || power_open} else {performance_bar && self.notice.is_none() && !self.island_lyrics_active()});
+        let performance_detail=performance_visible && self.open && (self.page==PERFORMANCE_PAGE || power_open);
+        self.performance.tick(self.module_on(PERFORMANCE_PAGE) || self.module_on(POWER_PAGE),performance_visible,performance_detail,&ctx);
         // 移开鼠标收起再移回来接着看刚才的详情；切到别的页面才回到设置里的起始页。
-        if self.page!=PERFORMANCE_PAGE {self.performance.view=None;}
+        if self.page!=PERFORMANCE_PAGE && self.page!=POWER_PAGE {self.performance.view=None;}
         let badges=self.page_badges();
         let resident_day=self.resident_day(env);
         let build_layout=|gap:f32|{

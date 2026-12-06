@@ -25,6 +25,7 @@ pub mod health;
 pub mod model;
 pub mod music;
 pub mod performance;
+pub mod power;
 pub mod shelf;
 pub mod todo;
 pub mod quota;

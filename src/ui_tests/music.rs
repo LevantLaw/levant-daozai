@@ -364,7 +364,7 @@ fn island_lyric_segments_follow_playback_pause_and_seek(){
 fn music_header_shortcut_returns_from_every_page_without_controlling_playback() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for playing in [true,false] {
-        let mut h=H::new();h.app.settings.page_order=[5,2,0,1,3,11,4,6,7,8,12,9,10];
+        let mut h=H::new();h.app.settings.page_order=[5,2,0,1,3,11,4,6,7,8,12,13,9,10];
         h.media=crate::music::NowPlaying{source:"cloudmusic.exe".into(),title:"Track".into(),artist:"Artist".into(),playing,duration:120.0,..Default::default()};
         for page in 1..crate::island::PAGE_NAMES.len() {
             h.app.show_page(page);h.hover(H::local(300.0,60.0),0.8);h.cmds.clear();

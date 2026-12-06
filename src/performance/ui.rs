@@ -117,6 +117,9 @@ fn secondary(color: Color32) -> Color32 {
 fn percent(value: Option<f32>) -> String {
     value.map_or_else(|| "—".into(), |n| format!("{n:.0}%"))
 }
+pub(crate) fn watts1(value: Option<f32>) -> String {
+    value.map_or_else(|| "—".into(), |w| format!("{w:.1} W"))
+}
 fn speed(value: Option<f32>) -> String {
     let Some(n) = value else {
         return "—".into();
@@ -514,7 +517,7 @@ fn program_icon_texture(ctx: &egui::Context, name: &str, image: &egui::ColorImag
 }
 
 /// 程序图标：有系统图标就画图标，没有就画一个带首字母的小方块。
-fn program_icon(c: &Card, x: f32, y: f32, size: f32, program: &Process, color: Color32) {
+pub(crate) fn program_icon(c: &Card, x: f32, y: f32, size: f32, program: &Process, color: Color32) {
     if let Some(image) = &program.icon {
         let texture = program_icon_texture(c.ui.ctx(), &program.name, image);
         let uv = egui::Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.));
@@ -563,7 +566,7 @@ impl App {
     // ---------- 采样历史 ----------
 
     /// 最近 `seconds` 秒内某项读数的峰值。
-    fn peak(&self, value: impl Fn(&Reading) -> Option<f32>, seconds: f32) -> Option<f32> {
+    pub(crate) fn peak(&self, value: impl Fn(&Reading) -> Option<f32>, seconds: f32) -> Option<f32> {
         let now = Instant::now();
         self.performance
             .history
@@ -1081,10 +1084,12 @@ impl App {
         }
     }
 
-    /// 标题后的返回胶囊：回到总览。
+    /// 标题后的返回胶囊：硬件详情回到总览。
     fn performance_back(&mut self, c: &Card) {
         let [x, y, w, h] = BACK;
-        let response = c.hit(x, y - 3., w, h + 6., "performance-back").on_hover_text("返回总览");
+        let response = c
+            .hit(x, y - 3., w, h + 6., "performance-back")
+            .on_hover_text("返回总览");
         let (hover, _) = c.hover_t(&response);
         c.fill(x, y, w, h, h / 2., mix(Color32::from_rgb(30, 30, 33), RAISED, hover));
         let ink = mix(Color32::from_gray(150), INK, hover);
@@ -1210,7 +1215,7 @@ impl App {
         }
     }
     /// 60 秒霓虹面积图，带 50% 参考线和「现在」光点。
-    fn trend(&self, c: &Card, value: impl Fn(&Reading) -> Option<f32>, max: f32, color: Color32, rect: [f32; 4]) {
+    pub(crate) fn trend(&self, c: &Card, value: impl Fn(&Reading) -> Option<f32>, max: f32, color: Color32, rect: [f32; 4]) {
         let [x, y, w, h] = rect;
         c.seg((x, y + h / 2.), (x + w, y + h / 2.), 0.6, GRID);
         c.seg((x, y + h), (x + w, y + h), 1., GRID);

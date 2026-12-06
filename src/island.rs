@@ -65,6 +65,8 @@ pub const WINDOWS_PAGE: usize = 10;
 pub const CLIPBOARD_PAGE: usize = 11;
 /// 系统性能：总览与五类硬件详情，常驻指标可点开。
 pub const PERFORMANCE_PAGE: usize = 12;
+/// 功耗：整机功率与进程功耗分摊。
+pub const POWER_PAGE: usize = 13;
 /// Windows 通知页一次显示的条数，超出后用滚轮翻看。
 pub(crate) const WINDOWS_ROWS: usize = 3;
 pub(crate) const WEATHER_H: f32 = 232.0;
@@ -107,8 +109,8 @@ fn pill_shadow(painter:&egui::Painter,rect:Rect,radius:f32,strength:f32){
         painter.rect_filled(r,radius+grow*0.8,Color32::from_black_alpha((255.0*a*strength) as u8));
     }
 }
-pub(crate) const PAGE_NAMES: [&str; 13] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "AI 额度", "日程", "天气", "AI 会话", "Windows 通知", "剪贴板", "系统性能"];
-pub(crate) const PAGE_SETTINGS_TABS: [usize; 13] = [1,2,3,5,4,7,11,8,12,15,18,17,19];
+pub(crate) const PAGE_NAMES: [&str; 14] = ["音乐", "专注", "健康", "置物架", "待办", "邮箱", "AI 额度", "日程", "天气", "AI 会话", "Windows 通知", "剪贴板", "系统性能", "功耗"];
+pub(crate) const PAGE_SETTINGS_TABS: [usize; 14] = [1,2,3,5,4,7,11,8,12,15,18,17,19,20];
 
 // ---------- 动效参数 ----------
 /// 悬停意图缓冲：光标停留这么久才真正展开（期间药丸轻微胀大作为反馈），防误触。

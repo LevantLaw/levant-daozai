@@ -99,7 +99,7 @@ impl App {
     }
 
     pub(crate) fn expanded_height(&self)->f32 {
-        let content=if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==PERFORMANCE_PAGE {crate::performance::ui::PAGE_H}else if self.page==6 {176.0}else if self.page==WINDOWS_PAGE {176.0}else if self.page==AI_PAGE {self.agent_page_height()}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH};
+        let content=if self.page==CALENDAR_PAGE {CALENDAR_H}else if self.page==WEATHER_PAGE {WEATHER_H}else if self.page==PERFORMANCE_PAGE {crate::performance::ui::PAGE_H}else if self.page==POWER_PAGE {crate::power::ui::PAGE_H}else if self.page==6 {176.0}else if self.page==WINDOWS_PAGE {176.0}else if self.page==AI_PAGE {self.agent_page_height()}else if self.page==5&&self.mail.open_uid.is_some(){236.0}else{PH};
         content+STATUS_H
     }
 

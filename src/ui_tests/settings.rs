@@ -190,7 +190,7 @@ fn settings_keep_dark_buttons_when_system_theme_changes() {
 fn expanded_settings_routes_preserve_inline_controls(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for (page,tab) in crate::island::PAGE_SETTINGS_TABS.into_iter().enumerate(){
-        let mut h=H::new();h.app.show_page(page);h.hover(H::local(200.0,40.0),1.0);
+        let mut h=H::new();h.app.settings.visible_pages.fill(true);h.app.show_page(page);h.hover(H::local(200.0,40.0),1.0);
         h.click(settings_button(&h));
         assert!(h.app.settings_open,"页面 {page} 应打开设置窗口");
         assert_eq!(h.app.settings_tab,tab);assert_eq!(h.app.page,page);
@@ -475,13 +475,16 @@ fn reminder_wheels_support_clicks_and_dragging(){
 fn page_order_persists_and_controls_navigation() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
-    h.app.settings.page_order=[5,2,0,1,3,11,4,6,7,8,12,9,10];
+    h.app.settings.page_order=[5,2,0,1,3,11,4,6,7,8,12,13,9,10];
     h.app.settings.save();
     let settings=crate::model::Settings::load();
-    assert_eq!(settings.page_order,[5,2,0,1,3,11,4,6,7,8,12,9,10]);
+    assert_eq!(settings.page_order,[5,2,0,1,3,11,4,6,7,8,12,13,9,10]);
+    let path=crate::model::config_dir().join("settings.txt");
+    std::fs::write(&path,"page_order=5,2,0,1,3,11,4,6,7,8,12,9,10\n").unwrap();
+    assert_eq!(crate::model::Settings::load().page_order,[5,2,0,1,3,11,4,6,7,8,12,13,9,10],"功耗页应插在系统性能之后");
     let restarted=App::new(&h.ctx,Options{fetch_lyrics:false,pet_idle:1e9});
     assert_eq!(restarted.page(),5);
-    for page in [1,3,4,6,7,8,9,10,11,12] {h.app.set_page_visible(page,false);}
+    for page in [1,3,4,6,7,8,9,10,11,12,13] {h.app.set_page_visible(page,false);}
     h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);
     for expected in [5,2,0] {
         h.click(H::local(398.0,68.0));
@@ -493,8 +496,8 @@ fn page_order_persists_and_controls_navigation() {
     h.app.set_page_visible(2,false);
     assert_eq!(h.app.page,5);
     for invalid in ["0,0,1,2,3,4,5,6","8,1,2,3,4,5,6,7","0,1","invalid"] {
-        std::fs::write(crate::model::config_dir().join("settings.txt"),format!("page_order={invalid}\n")).unwrap();
-        assert_eq!(crate::model::Settings::load().page_order,[0,1,2,3,11,4,5,6,7,8,12,9,10]);
+        std::fs::write(&path,format!("page_order={invalid}\n")).unwrap();
+        assert_eq!(crate::model::Settings::load().page_order,[0,1,2,3,11,4,5,6,7,8,12,13,9,10]);
     }
 }
 
@@ -521,16 +524,16 @@ fn page_order_drag_keeps_draft_until_saved() {
     draw(&mut h,vec![egui::Event::PointerMoved(from),button(from,true)]);
     draw(&mut h,vec![egui::Event::PointerMoved(from+egui::vec2(0.0,10.0))]);
     draw(&mut h,vec![egui::Event::PointerMoved(to)]);
-    assert_eq!(h.app.settings.page_order,[0,1,2,3,11,4,5,6,7,8,12,9,10]);
+    assert_eq!(h.app.settings.page_order,[0,1,2,3,11,4,5,6,7,8,12,13,9,10]);
     draw(&mut h,vec![button(to,false)]);
-    assert_eq!(h.app.settings.page_order,[0,1,2,3,11,4,5,6,7,8,12,9,10],"拖动只更新草稿，保存前不改设置");
-    assert_eq!(h.app.pending_page_order,Some([1,2,0,3,11,4,5,6,7,8,12,9,10]));
-    assert_eq!(crate::model::Settings::load().page_order,[0,1,2,3,11,4,5,6,7,8,12,9,10]);
+    assert_eq!(h.app.settings.page_order,[0,1,2,3,11,4,5,6,7,8,12,13,9,10],"拖动只更新草稿，保存前不改设置");
+    assert_eq!(h.app.pending_page_order,Some([1,2,0,3,11,4,5,6,7,8,12,13,9,10]));
+    assert_eq!(crate::model::Settings::load().page_order,[0,1,2,3,11,4,5,6,7,8,12,13,9,10]);
     let save=point(&h,"保存");
     draw(&mut h,vec![egui::Event::PointerMoved(save)]);
     draw(&mut h,vec![button(save,true)]);
     draw(&mut h,vec![button(save,false)]);
-    assert_eq!(h.app.settings.page_order,[1,2,0,3,11,4,5,6,7,8,12,9,10]);
+    assert_eq!(h.app.settings.page_order,[1,2,0,3,11,4,5,6,7,8,12,13,9,10]);
     assert_eq!(h.app.pending_page_order,None);
     assert_eq!(crate::model::Settings::load().page_order,h.app.settings.page_order);
 }
@@ -1330,8 +1333,8 @@ fn ai_monitor_follows_its_module_switch(){
 #[test]
 fn every_module_settings_tab_maps_to_its_page(){
     // 标题直接读侧栏数据，不再维护一份平行的 titles 数组。
-    let mut pages:Vec<_>=(0..=crate::island::extras::SETTINGS_TAB_PERFORMANCE).filter_map(crate::island::extras::settings_tab_module).collect();
-    for tab in 0..=crate::island::extras::SETTINGS_TAB_PERFORMANCE {
+    let mut pages:Vec<_>=(0..=crate::island::extras::SETTINGS_TAB_POWER).filter_map(crate::island::extras::settings_tab_module).collect();
+    for tab in 0..=crate::island::extras::SETTINGS_TAB_POWER {
         if let Some(page)=crate::island::extras::settings_tab_module(tab) {
             let title=crate::island::extras::settings_tab_group_for_tests(tab);
             assert_eq!(title.chars().next(),crate::island::PAGE_NAMES[page].chars().next(),"{title} ↔ {}",crate::island::PAGE_NAMES[page]);
