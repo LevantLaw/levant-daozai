@@ -382,8 +382,6 @@ pub struct Settings {
     pub avoid_browsers: bool,
     pub avoid_apps: Vec<(String,String)>,
     pub visible_pages: [bool; 14],
-    /// 设置左栏隐藏入口的页面；只在模块关闭时为真。
-    pub hidden_settings_pages: [bool; 14],
     pub page_order: [usize; 14],
     pub show_clock: bool,
     pub resident_date: ResidentDate,
@@ -504,7 +502,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,true,true,true,false,true], hidden_settings_pages: [false; 14], page_order: [0,1,2,3,11,4,5,6,7,8,12,13,9,10], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), power_view: Default::default(), power_currency: Default::default(), power_price_per_kwh: 0.51, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,true,true,true,false,true], page_order: [0,1,2,3,11,4,5,6,7,8,12,13,9,10], show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_view: Default::default(), power_view: Default::default(), power_currency: Default::default(), power_price_per_kwh: 0.51, show_music: true, show_focus: true, tray_weather: true, tray_quota: true, tray_focus: true, tray_mail: false, tray_health: false, tray_shelf: false, tray_todo: false, tray_calendar: false, tray_music: false, tray_battery: false, tray_order: Vec::new(), show_mail: true, show_health: true, show_todo: true, show_shelf: true, show_calendar: true, show_dnd: true, clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), hud_volume: true, hud_power: true, hud_network: true, hud_keyboard: true, bluetooth_notifications: true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_notifications:true, notification_preview:false, notifications: true, notice_hold_secs: 4.5, page_hold_secs: 4.0, motion_speed: MotionSpeed::Normal, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, lyric_delay_ms:-350, hide_fullscreen: true, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -659,9 +657,6 @@ impl Settings {
                     // 功耗页后加；旧配置本来还有页面时直接显示入口。
                     if v.len()<=13 {s.visible_pages[13]=s.visible_pages[..13].iter().any(|enabled|*enabled);}
                 }
-                "hidden_settings_pages" if v.len()<=s.hidden_settings_pages.len() && v.bytes().all(|b| b==b'0' || b==b'1') => {
-                    for (hidden,value) in s.hidden_settings_pages.iter_mut().zip(v.bytes()) { *hidden=value==b'1'; }
-                }
                 "read_notifications" => s.read_notifications=v=="1",
                 "wechat_notifications" => s.wechat_notifications=v=="1",
                 "wecom_notifications" => s.wecom_notifications=v=="1",
@@ -727,9 +722,6 @@ impl Settings {
             }
         }
         if !s.visible_pages.contains(&true) { s.visible_pages[0]=true; }
-        for (hidden,enabled) in s.hidden_settings_pages.iter_mut().zip(s.visible_pages) {
-            *hidden &= !enabled;
-        }
         // 旧版只有一个指定城市：迁移进已保存列表，升级后下拉框里能直接看到它。
         if let Some(position)=s.weather_position.clone().filter(|p|p.label==s.weather_city) {
             if !s.weather_saved.contains(&position) {s.weather_saved.insert(0,position);}
@@ -758,7 +750,6 @@ impl Settings {
                 ("avoid_browsers".into(), (self.avoid_browsers as u8).to_string()),
                 ("avoid_apps".into(), serde_json::to_string(&self.avoid_apps).unwrap_or_default()),
                 ("visible_pages".into(), self.visible_pages.iter().map(|enabled|if *enabled {'1'}else{'0'}).collect()),
-                ("hidden_settings_pages".into(), self.hidden_settings_pages.iter().map(|hidden|if *hidden {'1'}else{'0'}).collect()),
                 ("page_order".into(),self.page_order.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
                 ("resident_order".into(),self.resident_order.iter().map(usize::to_string).collect::<Vec<_>>().join(",")),
                 ("clock_period".into(), self.clock_period.to_string()),

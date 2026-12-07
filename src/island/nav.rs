@@ -80,19 +80,12 @@ impl App {
         if !visible && self.settings.visible_pages.iter().filter(|enabled|**enabled).count()==1
             && self.settings.visible_pages[page] { return; }
         self.settings.visible_pages[page]=visible;
-        if visible {self.settings.hidden_settings_pages[page]=false;}
         // 关掉专注模块时一并停止正在进行的计时，避免页面不可见却到点弹提醒。
         if !visible && page==FOCUS_PAGE {self.pomo.running=false;}
         if !visible && page==WINDOWS_PAGE {self.windows_unread=false;}
         if !self.settings.visible_pages[self.page] {
             if let Some(first)=self.settings.page_order.iter().copied().find(|page|self.settings.visible_pages[*page]) { self.go(first,1.0); }
         }
-    }
-
-    /// 隐藏或恢复设置左栏的功能入口；隐藏同时关闭模块，入口恢复后仍保持关闭。
-    pub(crate) fn set_page_settings_hidden(&mut self,page:usize,hidden:bool) {
-        if hidden && self.module_on(page) {self.set_page_visible(page,false);}
-        self.settings.hidden_settings_pages[page]=hidden && !self.module_on(page);
     }
 
     pub(crate) fn navigate_page(&mut self,next:bool) {

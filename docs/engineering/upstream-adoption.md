@@ -76,7 +76,7 @@
 
 | 状态 | 更新项 | 上游提交 | 本地落点（初判） | 验证 |
 |---|---|---|---|---|
-| [x] | 页面关闭并隐藏侧栏入口 | ffdc53e | `src/island/settings.rs`、`src/island/nav.rs`、`src/model.rs` | `page_visibility_skips_hidden_pages_in_every_navigation_control` 等通过 |
+| [x] | 页面关闭并隐藏侧栏入口 | ffdc53e | `src/island/settings.rs`、`src/island/nav.rs`、`src/model.rs` | 已本地移除：入口按钮与开关语义重叠，关闭模块后侧栏始终保留入口 |
 | [x] | 固定各页翻页箭头位置 | 0c216b6 | `src/island/nav.rs`、`src/calendar/ui.rs` | `page_arrows_stay_at_same_position_across_pages_and_docks` 通过 |
 | [x] | 底部停靠与向上展开 | a2d5898 | `src/island/layout.rs`、`src/island/layout/dock.rs`、`src/island/frame.rs`、`src/os/display_layout.rs`、`src/os/foreground.rs`、`src/model.rs` | `bottom_dock_hover_opens_upward_with_stable_edge_and_visible_header`、`bottom_dock_drag_snaps_at_taskbar_top_before_cursor_enters_taskbar` 通过 |
 | [x] | 跨屏拖动与接缝停靠 | c16ba8e | `src/os/display_layout.rs`、`src/island/layout.rs`、`src/island/frame.rs`、`src/island/app.rs`、`src/main.rs` | `island_position_drag_crosses_shared_edge_and_persists_target` 通过 |

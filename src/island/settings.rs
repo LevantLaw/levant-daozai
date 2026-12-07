@@ -57,18 +57,6 @@ fn setting_row_text_sized(ui:&mut egui::Ui,title:&str,description:&str,width:f32
     });
 }
 
-pub(crate) const PAGE_VISIBILITY_ACTION_WIDTH: f32 = 92.0;
-
-/// 「关闭并隐藏 / 隐藏入口 / 显示入口」按钮；返回是否点击。
-pub(crate) fn page_visibility_action(ui:&mut egui::Ui,on:bool,hidden:bool,can_disable:bool)->bool{
-    let label=if hidden {"显示入口"} else if on {"关闭并隐藏"} else {"隐藏入口"};
-    let response=ui.add_enabled_ui(can_disable,|ui|{
-        ui.add_sized([PAGE_VISIBILITY_ACTION_WIDTH,26.0],egui::Button::new(egui::RichText::new(label).size(12.0)).frame(false))
-    }).inner.on_disabled_hover_text("至少保留一个页面");
-    if response.clicked() {ui.ctx().request_repaint();}
-    response.clicked()
-}
-
 /// 设置页统一的分段选择器（灰色底框 + 选中块）。返回值为是否发生了切换。
 pub(crate) fn settings_segmented<T:PartialEq+Copy>(ui:&mut egui::Ui,value:&mut T,options:&[(T,&str)],item_w:f32)->bool{
     let ctx=&ui.ctx().clone();
@@ -332,6 +320,7 @@ pub(crate) fn page_icon(c:&Card,page:usize,x:f32,y:f32,size:f32){
 }
 
 /// 设置分页对应的功能模块（页面序号）；通用、岛体、行为、提醒、关于不属于任何模块。
+#[cfg(test)]
 pub(crate) fn settings_tab_module(tab:usize)->Option<usize>{
     use crate::island::*;
     match tab {1=>Some(MUSIC_PAGE),2=>Some(FOCUS_PAGE),3=>Some(WATER_PAGE),4=>Some(TODO_PAGE),5=>Some(SHELF_PAGE),7=>Some(MAIL_PAGE),8=>Some(CALENDAR_PAGE),11=>Some(QUOTA_PAGE),12=>Some(WEATHER_PAGE),15=>Some(AI_PAGE),18=>Some(WINDOWS_PAGE),SETTINGS_TAB_CLIPBOARD=>Some(CLIPBOARD_PAGE),SETTINGS_TAB_PERFORMANCE=>Some(PERFORMANCE_PAGE),SETTINGS_TAB_POWER=>Some(POWER_PAGE),_=>None}
@@ -485,11 +474,6 @@ fn settings_tab_title(tab:usize)->&'static str{
 pub(crate) fn settings_tab_group_for_tests(tab:usize)->&'static str{settings_tab_title(tab)}
 
 impl App {
-    /// 侧栏分组是否还有可见入口；组内页面全部隐藏时整组收起。
-    fn settings_group_visible(&self,start:usize,end:usize)->bool{
-        (start..=end).any(|tab|settings_tab_module(tab).is_none_or(|page|!self.settings.hidden_settings_pages[page]))
-    }
-
     /// 功能页顶部卡片：名称、说明和开关。开关按钮与「功能页面」是同一个状态，点一下即切换。
     /// 返回功能是否开启，调用方据此把下面的设置置灰。
     pub(crate) fn settings_feature_header(&mut self,ui:&mut egui::Ui,page:usize,description:&str)->bool{
@@ -559,8 +543,7 @@ impl App {
                 ui.add_space(2.0);
                 // 19 项加三个分组标题和两条组间分隔线：窗口拉到最矮时按可用高度压缩行高。
                 // 每项占 行高 + 控件间距(3) + 行后空隙；三个分组标题和两条分隔线预留约 96。
-                let builtin_rows=SETTINGS_GROUPS.iter().filter(|(_,start,end)|self.settings_group_visible(*start,*end)).count();
-                let per=(ui.available_height()-96.0)/builtin_rows as f32;
+                let per=(ui.available_height()-96.0)/SETTINGS_GROUPS.len() as f32;
                 let row_h=(per-6.0).clamp(15.0,32.0);
                 let row_gap=(per-3.0-row_h).clamp(0.0,3.0);
                 // 最小高度时行间距一并收紧，三个分组标题才放得下。
@@ -577,7 +560,6 @@ impl App {
                     ui.label(egui::RichText::new(*section).size(11.0).color(settings_color(ctx,Color32::from_gray(150),Color32::from_gray(105))));
                     ui.add_space(3.0);
                     for &(name,start,end) in rows {
-                        if !self.settings_group_visible(start,end) {continue;}
                         let selected=(start..=end).contains(&selected_tab);
                         let (rect,response)=ui.allocate_exact_size(egui::vec2(ui.available_width(),row_h),egui::Sense::click());
                         if response.clicked() && !selected{self.settings_tab=start;}
@@ -780,7 +762,7 @@ impl App {
                         settings_label(ui,"功能页面");
                         settings_card(ui,|ui|{
                             let descriptions=["播放控制与同步歌词","番茄钟与休息计时","喝水与久坐提醒","临时收纳文件位置","任务清单与到期提醒","邮件摘要与验证码","Agent 剩余额度和账号切换","月历、邮件邀请与工作日程","当地天气与七日预报","Agent 会话、审批与提示音","即时通讯以外的系统通知汇总","最近复制的文字","处理器、显卡、内存与网络占用","整机功率与进程功耗分摊"];
-                            settings_hint(ui,"拖动左侧手柄调整顺序。关闭后暂停后台运行，保留已有数据。选择「关闭并隐藏」可从设置左栏收起入口。");
+                            settings_hint(ui,"拖动左侧手柄调整顺序。关闭后暂停后台运行，保留已有数据。");
                             #[derive(Clone)]
                             struct PageDrag(usize);
                             let mut movement=None;
@@ -790,9 +772,7 @@ impl App {
                             for (index,page) in order.into_iter().enumerate() {
                                 if index>0 {ui.separator();}
                                 let mut visible=self.settings.visible_pages[page];
-                                let hidden=self.settings.hidden_settings_pages[page];
                                 let can_disable=!visible || self.settings.visible_pages.iter().filter(|enabled|**enabled).count()>1;
-                                let mut change_hidden=false;
                                 let row=ui.push_id(("page-order",page),|ui|ui.horizontal(|ui|{
                                     ui.set_max_width(row_w);
                                     let (rect,handle)=ui.allocate_exact_size(egui::vec2(20.0,40.0),egui::Sense::drag());
@@ -800,12 +780,11 @@ impl App {
                                         ui.painter().circle_filled(rect.center()+egui::vec2(x,y),1.4,settings_color(ctx,Color32::from_gray(155),Color32::from_gray(100)));
                                     }}
                                     handle.on_hover_cursor(egui::CursorIcon::Grab).dnd_set_drag_payload(PageDrag(page));
-                                    // 行内依次是文字、模块开关、「关闭并隐藏」和「设置 ›」。
+                                    // 行内依次是文字、模块开关和「设置 ›」。
                                     let jump_w=58.0;
-                                    let text_w=ui.available_width()-jump_w-SETTINGS_SWITCH_W-PAGE_VISIBILITY_ACTION_WIDTH-3.0*ui.spacing().item_spacing.x;
+                                    let text_w=ui.available_width()-jump_w-SETTINGS_SWITCH_W-2.0*ui.spacing().item_spacing.x;
                                     setting_row_text(ui,PAGE_NAMES[page],descriptions[page],text_w);
                                     ui.add_enabled_ui(can_disable,|ui|switch(ui,&mut visible));
-                                    change_hidden=page_visibility_action(ui,visible,hidden,can_disable);
                                     if ui.add_sized([jump_w,26.0],egui::Button::new(egui::RichText::new("设置 ›").size(12.0)).frame(false)).on_hover_text(format!("打开「{}」设置",PAGE_NAMES[page])).clicked(){jump=Some(crate::island::PAGE_SETTINGS_TABS[page]);}
                                 })).inner.response;
                                 if let Some(payload)=row.dnd_hover_payload::<PageDrag>() {
@@ -816,9 +795,7 @@ impl App {
                                     }
                                 }
                                 if let Some(payload)=row.dnd_release_payload::<PageDrag>() {movement=Some((payload.0,index));}
-                                if change_hidden {
-                                    self.set_page_settings_hidden(page,!hidden);
-                                } else if visible!=self.settings.visible_pages[page] {
+                                if visible!=self.settings.visible_pages[page] {
                                     self.set_page_visible(page,visible);
                                     ctx.request_repaint();
                                 }

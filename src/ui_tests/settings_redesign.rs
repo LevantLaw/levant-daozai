@@ -436,10 +436,10 @@ fn page_management_switch(frame:&egui::FullOutput,label:&str)->Rect{
     }).unwrap_or_else(||panic!("找不到 {label} 开关"))
 }
 
-/// 「关闭并隐藏」收起设置左栏入口，普通关闭仍保留入口；隐藏状态会持久化。
+/// 普通关闭只停用模块，设置左栏仍保留入口，方便重新开启。
 #[test]
-fn page_management_hiding_controls_sidebar_and_persists(){
-    use crate::island::{FOCUS_PAGE,MUSIC_PAGE,WATER_PAGE};
+fn page_management_switching_off_keeps_sidebar_entry(){
+    use crate::island::MUSIC_PAGE;
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();
     h.app.settings_tab=crate::island::extras::SETTINGS_TAB_BODY;
@@ -447,67 +447,11 @@ fn page_management_hiding_controls_sidebar_and_persists(){
     h.ctx.set_embed_viewports(false);
     for _ in 0..3 {settings_frame_mut(&mut h,vec![]);}
     let sidebar_has=|frame:&egui::FullOutput,label:&str|page_management_text_rects(frame,label).any(|rect|rect.right()<180.0);
-    let toggle=|h:&mut H,label:&str|{
-        let frame=settings_frame_mut(h,vec![]);
-        let point=page_management_switch(&frame,label).center();
-        click_settings(h,point);
-        settings_frame_mut(h,vec![]);
-    };
-    let act=|h:&mut H,label:&str,action:&str|{
-        let frame=settings_frame_mut(h,vec![]);
-        let title=page_management_row_title(&frame,label);
-        let point=page_management_text_rects(&frame,action)
-            .find(|rect|rect.left()>title.right() && (rect.center().y-title.center().y).abs()<24.0)
-            .unwrap_or_else(||panic!("找不到 {label} 的操作 {action}")).center();
-        click_settings(h,point);
-        settings_frame_mut(h,vec![]);
-    };
-
-    toggle(&mut h,"音乐");
-    assert!(!h.app.module_on(MUSIC_PAGE));
     let frame=settings_frame_mut(&mut h,vec![]);
+    assert!(sidebar_has(&frame,"音乐"));
+    let point=page_management_switch(&frame,"音乐").center();
+    click_settings(&mut h,point);
+    let frame=settings_frame_mut(&mut h,vec![]);
+    assert!(!h.app.module_on(MUSIC_PAGE));
     assert!(sidebar_has(&frame,"音乐"),"普通关闭应保留设置入口");
-    act(&mut h,"音乐","隐藏入口");
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(!sidebar_has(&frame,"音乐"));
-    act(&mut h,"音乐","显示入口");
-    assert!(!h.app.module_on(MUSIC_PAGE));
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(sidebar_has(&frame,"音乐"));
-
-    toggle(&mut h,"音乐");
-    h.app.show_page(MUSIC_PAGE);
-    act(&mut h,"音乐","关闭并隐藏");
-    assert!(!h.app.module_on(MUSIC_PAGE));
-    assert_ne!(h.app.page(),MUSIC_PAGE);
-    h.app.settings=crate::model::Settings::load();
-    assert!(h.app.settings.hidden_settings_pages[MUSIC_PAGE]);
-    assert!(!h.app.module_on(MUSIC_PAGE));
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(!sidebar_has(&frame,"音乐"));
-    assert!(sidebar_has(&frame,"功能") && sidebar_has(&frame,"关于"));
-    toggle(&mut h,"音乐");
-    assert!(h.app.module_on(MUSIC_PAGE));
-    assert!(!crate::model::Settings::load().hidden_settings_pages[MUSIC_PAGE]);
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(sidebar_has(&frame,"音乐"));
-
-    act(&mut h,"专注","关闭并隐藏");
-    assert!(h.app.settings.hidden_settings_pages[FOCUS_PAGE]);
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(!sidebar_has(&frame,"专注"));
-    assert!(sidebar_has(&frame,"健康"),"健康入口独立");
-    act(&mut h,"健康","关闭并隐藏");
-    assert!(h.app.settings.hidden_settings_pages[WATER_PAGE]);
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(!sidebar_has(&frame,"健康"));
-    act(&mut h,"健康","显示入口");
-    assert!(!h.app.module_on(WATER_PAGE) && !h.app.settings.hidden_settings_pages[WATER_PAGE]);
-    let frame=settings_frame_mut(&mut h,vec![]);
-    assert!(sidebar_has(&frame,"健康"));
-
-    h.app.settings.visible_pages.fill(false);
-    h.app.set_page_visible(MUSIC_PAGE,true);
-    h.app.set_page_settings_hidden(MUSIC_PAGE,true);
-    assert!(h.app.module_on(MUSIC_PAGE) && !h.app.settings.hidden_settings_pages[MUSIC_PAGE]);
 }
