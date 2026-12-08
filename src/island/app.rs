@@ -913,7 +913,10 @@ impl App {
             PERFORMANCE_PAGE => ("系统", "性能", crate::performance::ui::CPU_COLOR),
             POWER_PAGE => return,
             8 if self.weather.solar_open => ("日出", "日落", theme::YELLOW),
-            8 => ("当地", "天气", theme::CYAN),
+            8 => match self.weather.metric_open {
+                Some(metric) => (metric.label(), " 24 小时", crate::weather::ui::metric_color(metric)),
+                None => ("当地", "天气", theme::CYAN),
+            },
             _ => ("岛仔", "设置", theme::WHITE),
         };
         let wa = c.text(15.0, base, a, size::TITLE, W::Bold, theme::WHITE, H::Left);

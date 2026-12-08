@@ -1,5 +1,5 @@
 //! 和风天气：凭据保存在系统凭据库，所有出站请求先持久化计数。
-use crate::weather::{Day,Position,Snapshot,SunTimes};
+use crate::weather::{Day,Hour,Position,Snapshot,SunTimes};
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
 use std::{path::Path,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver}}};
@@ -9,6 +9,7 @@ use chrono::{Datelike,TimeZone};
 pub(crate) const LIMIT:u32=5000;
 pub(crate) const CURRENT_INTERVAL:i64=3600;
 pub(crate) const DAILY_INTERVAL:i64=21600;
+pub(crate) const HOURLY_INTERVAL:i64=3600;
 
 #[derive(Clone,Copy,Default,PartialEq,Eq,Serialize,Deserialize)]
 pub(crate) enum Provider {#[default] OpenMeteo,Qweather}
@@ -117,6 +118,10 @@ impl Client {
         let mut params=vec![("localTime","true"),("lang","zh")];if daily{params.push(("days","7"));}
         self.request(&format!("/weather/v1/{}/{:.2}/{:.2}",if daily{"daily"}else{"current"},p.lat,p.lon),&params)
     }
+    pub fn hourly(&self,location:&Location)->Result<Value,Error> {
+        let p=&location.position;
+        self.request(&format!("/weather/v1/hourly/{:.2}/{:.2}",p.lat,p.lon),&[("hours","24"),("localTime","true"),("lang","zh")])
+    }
     pub fn test(&self)->Result<(),Error> {
         let location=self.search("北京","")?.locations.into_iter().next().ok_or(Error::Response)?;
         parse_current(&self.weather(&location,false)?,&location,chrono::Utc::now().timestamp())?;
@@ -143,11 +148,11 @@ impl Client {
 pub(crate) fn spawn<T:Send+'static>(work:impl FnOnce()->Result<T,Error>+Send+'static)->Receiver<Result<T,Error>> {let(tx,rx)=mpsc::channel();std::thread::spawn(move||{let _=tx.send(work());});rx}
 
 #[derive(Clone,Default,Serialize,Deserialize)]
-struct Cache {host:String,location:Option<Location>,current:Option<Value>,daily:Option<Value>,current_at:i64,daily_at:i64}
+struct Cache {host:String,location:Option<Location>,current:Option<Value>,daily:Option<Value>,#[serde(default)]hourly:Option<Value>,current_at:i64,daily_at:i64,#[serde(default)]hourly_at:i64}
 #[derive(Default)]
 pub(crate) struct Runtime {
-    cache:Cache,current:Option<Receiver<Result<Value,Error>>>,daily:Option<Receiver<Result<Value,Error>>>,
-    last_current:i64,last_daily:i64,pub error:Option<Error>,errors:[Option<Error>;2],paused:bool,current_failures:u32,
+    cache:Cache,current:Option<Receiver<Result<Value,Error>>>,daily:Option<Receiver<Result<Value,Error>>>,hourly:Option<Receiver<Result<Value,Error>>>,
+    last_current:i64,last_daily:i64,last_hourly:i64,pub error:Option<Error>,errors:[Option<Error>;3],paused:bool,current_failures:u32,
     snapshot_second:Option<i64>,snapshot_date:Option<chrono::NaiveDate>,limit_check_minute:Option<i64>,
 }
 impl Runtime {
@@ -165,14 +170,14 @@ impl Runtime {
         self.snapshot_date=date;
         changed
     }
-    pub fn loading(&self)->bool {self.current.is_some()||self.daily.is_some()}
+    pub fn loading(&self)->bool {self.current.is_some()||self.daily.is_some()||self.hourly.is_some()}
     /// 连续实况失败，或凭据、额度等错误已暂停刷新。
     pub fn current_refresh_failed(&self)->bool {self.current_failures>=2||(self.paused&&self.error.is_some())}
-    pub fn can_refresh(&self,now:i64)->bool {!self.loading()&&now-self.last_current.max(self.last_daily)>=30}
+    pub fn can_refresh(&self,now:i64)->bool {!self.loading()&&now-self.last_current.max(self.last_daily).max(self.last_hourly)>=30}
     pub fn refresh(&mut self,client:&Client,now:i64,manual:bool){
-        if !client.gate.load(Ordering::SeqCst){self.current=None;self.daily=None;return;}
+        if !client.gate.load(Ordering::SeqCst){self.current=None;self.daily=None;self.hourly=None;return;}
         if manual&&!self.can_refresh(now){return;}
-        if manual {self.paused=false;self.error=None;self.errors=[None,None];}
+        if manual {self.paused=false;self.error=None;self.errors=[None,None,None];}
         if self.paused {
             if self.error!=Some(Error::Limit)||self.limit_check_minute==Some(now/60){return;}
             self.limit_check_minute=Some(now/60);
@@ -182,20 +187,33 @@ impl Runtime {
         let Some(location)=self.cache.location.as_ref() else{return;};
         let current_due=manual||now-self.cache.current_at>=CURRENT_INTERVAL;
         let daily_due=manual||self.cache.daily.is_none()||now-self.cache.daily_at>=DAILY_INTERVAL;
+        let hourly_due=manual||self.cache.hourly.is_none()||now-self.cache.hourly_at>=HOURLY_INTERVAL;
         let minimum=if manual{30}else{120};
         if current_due&&self.current.is_none()&&now-self.last_current>=minimum {self.last_current=now;let c=client.clone();let l=location.clone();self.current=Some(spawn(move||c.weather(&l,false)));}
         if daily_due&&self.daily.is_none()&&now-self.last_daily>=minimum {self.last_daily=now;let c=client.clone();let l=location.clone();self.daily=Some(spawn(move||c.weather(&l,true)));}
+        if hourly_due&&self.hourly.is_none()&&now-self.last_hourly>=minimum {self.last_hourly=now;let c=client.clone();let l=location.clone();self.hourly=Some(spawn(move||c.hourly(&l)));}
     }
     pub fn poll(&mut self,enabled:bool,now:i64)->bool {
-        if !enabled {self.current=None;self.daily=None;return false;}
+        if !enabled {self.current=None;self.daily=None;self.hourly=None;return false;}
         let mut changed=false;
-        for daily in [false,true]{
-            let slot=if daily{&mut self.daily}else{&mut self.current};
-            let Some(result)=slot.as_ref().and_then(|rx|rx.try_recv().ok())else{continue;};*slot=None;
-            let checked=result.and_then(|v|{let l=self.cache.location.as_ref().ok_or(Error::Response)?;if daily{parse_daily(&v,l)?;}else{parse_current(&v,l,now)?;}Ok(v)});
+        for feed in 0..3 {
+            let result=match feed {
+                0=>self.current.as_ref().and_then(|rx|rx.try_recv().ok()),
+                1=>self.daily.as_ref().and_then(|rx|rx.try_recv().ok()),
+                _=>self.hourly.as_ref().and_then(|rx|rx.try_recv().ok()),
+            };
+            let Some(result)=result else{continue;};
+            match feed {0=>self.current=None,1=>self.daily=None,_=>self.hourly=None};
+            let checked=result.and_then(|v|{let l=self.cache.location.as_ref().ok_or(Error::Response)?;
+                match feed {0=>{parse_current(&v,l,now)?;}1=>{parse_daily(&v,l)?;}_=>{parse_hourly(&v,l)?;}}
+                Ok(v)});
             match checked {
-                Ok(value)=>{self.errors[daily as usize]=None;if daily{self.cache.daily=Some(value);self.cache.daily_at=now;}else{self.cache.current=Some(value);self.cache.current_at=now;self.current_failures=0;}changed=true;},
-                Err(e)=>{self.errors[daily as usize]=Some(e);self.paused|=e.pauses();if !daily{self.current_failures=self.current_failures.saturating_add(1);}},
+                Ok(value)=>{self.errors[feed]=None;
+                    if feed==0{self.cache.current=Some(value);self.cache.current_at=now;self.current_failures=0;}
+                    else if feed==1{self.cache.daily=Some(value);self.cache.daily_at=now;}
+                    else{self.cache.hourly=Some(value);self.cache.hourly_at=now;}
+                    changed=true;},
+                Err(e)=>{self.errors[feed]=Some(e);self.paused|=e.pauses();if feed==0{self.current_failures=self.current_failures.saturating_add(1);}},
             }
         }
         self.error=self.errors.iter().flatten().copied().next();
@@ -205,6 +223,7 @@ impl Runtime {
     pub fn snapshot(&self)->Option<Snapshot> {
         let l=self.cache.location.as_ref()?;let mut s=parse_current(self.cache.current.as_ref()?,l,self.cache.current_at).ok()?;
         if let Some(daily)=&self.cache.daily {if let Ok((days,sun))=parse_daily(daily,l){s.days=days;s.sun_times=sun;s.attributions.extend(attributions(daily));}}
+        if let Some(hourly)=&self.cache.hourly {if let Ok(hours)=parse_hourly(hourly,l){s.hours=hours;}}
         if let Some(today)=s.days.first(){s.high=Some(today.high);s.low=Some(today.low);}
         if let Some(sun)=&s.sun_times {s.sunrise=Some(sun.clock(sun.sunrise));s.sunset=Some(sun.clock(sun.sunset));let now=chrono::Utc::now().timestamp();s.day=now>=sun.sunrise&&now<sun.sunset;}
         s.attributions.sort();s.attributions.dedup();Some(s)
@@ -220,6 +239,7 @@ mod tests {
     fn location()->Location {Location{position:Position{lat:30.27,lon:120.15,label:"杭州".into(),region:"浙江省 · 杭州市".into()},timezone:"Asia/Shanghai".into()}}
     fn current()->Value {json!({"validTime":chrono::Utc::now().to_rfc3339(),"temperature":{"value":21.5,"unit":"°C"},"feelsLike":{"value":293.15,"unit":"K"},"condition":{"code":"305","text":"小雨"},"humidity":0.68,"wind":{"speed":{"value":4.5,"unit":"m/s"}},"metadata":{"attributions":["https://example.invalid/credit"]}})}
     fn daily()->Value {let d=chrono::Utc::now().with_timezone(&chrono_tz::Asia::Shanghai).date_naive();json!({"days":[{"forecastStartTime":format!("{d}T00:00:00+08:00"),"temperatureMax":{"value":25,"unit":"°C"},"temperatureMin":{"value":15,"unit":"°C"},"astro":{"sunrise":format!("{d}T06:10:00+08:00"),"sunset":format!("{d}T17:20:00+08:00")},"daytime":{"condition":{"code":"305"},"precipitation":{"probability":0.25}},"nighttime":{"precipitation":{"probability":0.8}}}]})}
+    fn hourly()->Value {let d=chrono::Utc::now().with_timezone(&chrono_tz::Asia::Shanghai).date_naive();json!({"hours":[{"forecastTime":format!("{d}T12:00:00+08:00"),"temperature":{"value":20,"unit":"°C"},"feelsLike":{"value":19,"unit":"°C"},"humidity":0.55,"wind":{"speed":{"value":3.0,"unit":"m/s"}},"precipitation":{"probability":0.4,"amount":{"value":0.6,"unit":"mm"}}}]})}
     #[test]
     fn host_rejects_non_official_addresses_and_url_extras(){
         for s in ["","qweatherapi.com","qweatherapi.com.evil.com","evilqweatherapi.com","http://x.qweatherapi.com","https://x.qweatherapi.com/","x.qweatherapi.com:443","user@x.qweatherapi.com","x.qweatherapi.com?key=fake","x.qweatherapi.com#x","-x.qweatherapi.com","x..qweatherapi.com","中.qweatherapi.com"]{assert!(normalize_host(s).is_err(),"{s}");}
@@ -250,6 +270,7 @@ mod tests {
     fn maps_units_codes_timezone_solar_probability_and_credits_without_inventing_missing_times(){
         let mut s=parse_current(&current(),&location(),chrono::Utc::now().timestamp()).unwrap();assert_eq!(s.humidity,Some(68));assert_eq!(s.wind,Some(16.2));assert_eq!(s.feels,Some(20.0));assert_eq!(s.code,61);assert_eq!(s.description(),"小雨");assert_eq!(s.attributions.len(),1);
         let(days,sun)=parse_daily(&daily(),&location()).unwrap();assert_eq!(days[0].rain,80);let sun=sun.unwrap();assert_eq!(sun.clock(sun.sunrise),"06:10");assert_eq!(sun.timezone,"Asia/Shanghai");
+        let hours=parse_hourly(&hourly(),&location()).unwrap();assert_eq!(hours[0].label,"12:00");assert_eq!(hours[0].humidity,Some(55));assert_eq!(hours[0].wind,Some(10.8));assert_eq!(hours[0].rain,Some(40));assert_eq!(hours[0].precip,Some(0.6));
         let mut no_sun=daily();no_sun["days"][0]["astro"]=json!({});assert!(parse_daily(&no_sun,&location()).unwrap().1.is_none());
         let mut invalid=current();invalid["temperature"]["unit"]=json!("unknown");assert!(parse_current(&invalid,&location(),1).is_err());s.at=123;assert_eq!(s.at,123);
     }
@@ -258,7 +279,7 @@ mod tests {
         let now=chrono::Utc::now().timestamp();
         let client=Client::new("example.re.qweatherapi.com","test",Arc::new(AtomicBool::new(true))).unwrap();
         let mut runtime=Runtime::default();
-        runtime.cache=Cache{location:Some(location()),current:Some(current()),daily:Some(daily()),current_at:now,daily_at:now,..Default::default()};
+        runtime.cache=Cache{location:Some(location()),current:Some(current()),daily:Some(daily()),hourly:Some(hourly()),current_at:now,daily_at:now,hourly_at:now,..Default::default()};
         assert_eq!(runtime.snapshot().unwrap().days.len(),1);
         runtime.refresh(&client,now+120,false);
         assert!(!runtime.loading());
@@ -281,7 +302,7 @@ mod tests {
     }
     #[test]
     fn cache_is_host_and_location_scoped_and_module_off_discards_inflight_results(){
-        let mut r=Runtime::default();r.cache=Cache{host:"example.re.qweatherapi.com".into(),location:Some(location()),current:Some(current()),current_at:123,daily:Some(daily()),daily_at:120};
+        let mut r=Runtime::default();r.cache=Cache{host:"example.re.qweatherapi.com".into(),location:Some(location()),current:Some(current()),current_at:123,daily:Some(daily()),daily_at:120,hourly:Some(hourly()),hourly_at:118};
         let(tx,rx)=mpsc::channel();r.current=Some(rx);tx.send(Ok(current())).unwrap();r.poll(false,999);assert_eq!(r.stamps(),(123,120));assert!(!r.loading());
         let(tx,rx)=mpsc::channel();r.current=Some(rx);tx.send(Err(Error::Auth)).unwrap();r.poll(true,999);assert!(r.paused);assert_eq!(r.stamps(),(123,120));
         r.reset("different.re.qweatherapi.com",Some(location()));assert!(r.snapshot().is_none());
@@ -336,4 +357,21 @@ fn parse_daily(v:&Value,l:&Location)->Result<(Vec<Day>,Option<SunTimes>),Error>{
         days.push(Day{label:if date==now{"今天".into()}else{["周一","周二","周三","周四","周五","周六","周日"][date.weekday().num_days_from_monday()as usize].into()},date:date.to_string(),high:temperature(&day["temperatureMax"]).ok_or(Error::Response)?,low:temperature(&day["temperatureMin"]).ok_or(Error::Response)?,code:icon_code(day["daytime"]["condition"]["code"].as_str().unwrap_or("999")),rain:(probability*100.0).round()as u32});
     }
     if days.is_empty(){return Err(Error::Response);}days.truncate(7);Ok((days,sun))
+}
+fn parse_hourly(v:&Value,l:&Location)->Result<Vec<Hour>,Error>{
+    let zone=l.timezone.parse::<chrono_tz::Tz>().map_err(|_|Error::Response)?;
+    let mut hours=Vec::new();
+    for hour in v["hours"].as_array().ok_or(Error::Response)? {
+        let at=timestamp(&hour["forecastTime"]).ok_or(Error::Response)?;
+        let label=chrono::DateTime::from_timestamp(at,0).ok_or(Error::Response)?.with_timezone(&zone).format("%H:%M").to_string();
+        let wind=&hour["wind"]["speed"];
+        hours.push(Hour{
+            at,label,
+            humidity:hour["humidity"].as_f64().filter(|n|(0.0..=1.0).contains(n)).map(|n|(n*100.0).round()as u32),
+            wind:wind["value"].as_f64().and_then(|n|match wind["unit"].as_str()?{"m/s"=>Some((n*3.6)as f32),"km/h"=>Some(n as f32),_=>None}),
+            rain:hour["precipitation"]["probability"].as_f64().filter(|n|(0.0..=1.0).contains(n)).map(|n|(n*100.0).round()as u32),
+            precip:hour["precipitation"]["amount"]["value"].as_f64().map(|n|n as f32),
+        });
+    }
+    Ok(hours)
 }

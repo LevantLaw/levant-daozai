@@ -84,6 +84,59 @@ pub struct Day {
     pub rain: u32,
 }
 
+/// 逐小时预报里详情页用到的几项。
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hour {
+    /// Unix 时间（秒），用于把「未来 24 小时」对齐到当前小时。
+    pub at: i64,
+    /// 当地时间 HH:MM。
+    pub label: String,
+    pub humidity: Option<u32>,
+    pub wind: Option<f32>,
+    /// 降水概率（%）。
+    pub rain: Option<u32>,
+    /// 降水量（mm）。
+    pub precip: Option<f32>,
+}
+
+/// 天气详情页的逐小时指标。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Metric {
+    Humidity,
+    Wind,
+    Rain,
+}
+
+impl Metric {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Humidity => "humidity",
+            Self::Wind => "wind",
+            Self::Rain => "rain",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Humidity => "湿度",
+            Self::Wind => "风速",
+            Self::Rain => "降水",
+        }
+    }
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::Humidity | Self::Rain => "%",
+            Self::Wind => " km/h",
+        }
+    }
+    pub fn value(self, hour: &Hour) -> Option<f32> {
+        match self {
+            Self::Humidity => hour.humidity.map(|value| value as f32),
+            Self::Wind => hour.wind,
+            Self::Rain => hour.rain.map(|value| value as f32),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SunTimes {
     pub day_start: i64,
@@ -151,6 +204,9 @@ pub struct Snapshot {
     #[serde(default)]
     pub sun_times: Option<SunTimes>,
     pub days: Vec<Day>,
+    /// 从当前小时起的逐小时预报；旧缓存或接口缺失时为空。
+    #[serde(default)]
+    pub hours: Vec<Hour>,
     /// 取得这份数据的 Unix 时间（秒）。
     pub at: i64,
 }
@@ -410,6 +466,7 @@ fn fetch_forecast(agent: &ureq::Agent, position: Position) -> Result<Snapshot, S
         query.append_pair("latitude", &format!("{:.4}", position.lat));
         query.append_pair("longitude", &format!("{:.4}", position.lon));
         query.append_pair("current", "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m");
+        query.append_pair("hourly", "relative_humidity_2m,wind_speed_10m,precipitation_probability,precipitation");
         query.append_pair("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset");
         query.append_pair("timezone", "auto");
         query.append_pair("forecast_days", &FORECAST_DAYS.to_string());
@@ -428,6 +485,47 @@ fn day_label(index: usize, date: &str) -> String {
             .map(|d| format!("周{}", ["一", "二", "三", "四", "五", "六", "日"][d.weekday().num_days_from_monday() as usize]))
             .unwrap_or_else(|_| date.get(5..).unwrap_or("").to_string()),
     }
+}
+
+/// 逐小时预报：只保留当前小时起的 48 条，足够详情页的「未来 24 小时」。
+fn parse_hours(value: &Value) -> Vec<Hour> {
+    use chrono::TimeZone;
+    fn pick(items: Option<&Vec<Value>>, index: usize) -> Option<&Value> {
+        items.and_then(|items| items.get(index))
+    }
+    let Some(times) = value["hourly"]["time"].as_array() else { return Vec::new(); };
+    let zone = value["timezone"].as_str().and_then(|zone| zone.parse::<chrono_tz::Tz>().ok());
+    let offset = value["utc_offset_seconds"].as_i64().unwrap_or(0);
+    let list = |key: &str| value["hourly"][key].as_array();
+    let humidity = list("relative_humidity_2m");
+    let wind = list("wind_speed_10m");
+    let rain = list("precipitation_probability");
+    let precip = list("precipitation");
+    let now = chrono::Utc::now().timestamp();
+    let start = now - now.rem_euclid(3600);
+    let mut hours = Vec::new();
+    for (index, time) in times.iter().enumerate() {
+        let Some(text) = time.as_str() else { continue };
+        let Ok(local) = chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M") else { continue };
+        let at = zone
+            .and_then(|zone| zone.from_local_datetime(&local).earliest())
+            .map_or_else(|| local.and_utc().timestamp() - offset, |time| time.timestamp());
+        if at < start {
+            continue;
+        }
+        hours.push(Hour {
+            at,
+            label: text.get(11..16).unwrap_or("--:--").to_string(),
+            humidity: pick(humidity, index).and_then(Value::as_u64).map(|value| value as u32),
+            wind: pick(wind, index).and_then(Value::as_f64).map(|value| value as f32),
+            rain: pick(rain, index).and_then(Value::as_u64).map(|value| value as u32),
+            precip: pick(precip, index).and_then(Value::as_f64).map(|value| value as f32),
+        });
+        if hours.len() >= 48 {
+            break;
+        }
+    }
+    hours
 }
 
 pub fn parse(place: &str, value: &Value) -> Result<Snapshot, String> {
@@ -473,6 +571,7 @@ pub fn parse(place: &str, value: &Value) -> Result<Snapshot, String> {
         sunset: hhmm(daily["sunset"].as_array()),
         sun_times: parse_sun_times(value),
         days,
+        hours: parse_hours(value),
         at: chrono::Utc::now().timestamp(),
     })
 }
@@ -540,8 +639,12 @@ pub struct State {
     pub cities: CitySearch,
     pub active_position: Option<Position>,
     pub solar_open: bool,
-    /// 最近一次切换视图的时间（秒），驱动太阳滑入与月亮升起。
-    pub solar_at: f64,
+    /// 正在显示的逐小时指标详情；`solar_open` 为 true 时这里为空。
+    pub metric_open: Option<Metric>,
+    /// 最近一次打开的指标详情，淡出过渡期间继续画它。
+    pub last_metric: Option<Metric>,
+    /// 最近一次切换详情视图的时间（秒），驱动太阳滑入与曲线展开。
+    pub detail_at: f64,
     /// 点击涟漪：页面局部坐标与触发时间。
     pub tap: Option<(f32, f32, f64)>,
     /// 连续失败次数：自动刷新按 2、4、8、16、30 分钟退避，成功后清零。
@@ -562,6 +665,11 @@ pub struct State {
 }
 
 impl State {
+    /// 天气页是否正显示某个详情视图。
+    pub fn detail_open(&self) -> bool {
+        self.solar_open || self.metric_open.is_some()
+    }
+
     pub fn load(city: &str, position: Option<&Position>) -> Self {
         let position=position.filter(|p|p.valid() && p.label==city.trim()).cloned();
         let mut state=Self {city_input:city.to_string(),manual_city:!city.trim().is_empty(),selected_city:position.clone(),active_position:position,..Default::default()};
@@ -590,7 +698,7 @@ impl State {
     pub fn switch(&mut self, city: &str, position: Option<Position>, now: i64) {
         let city=city.trim().to_string();
         self.rx=None;self.loading=false;self.error=None;self.failures=0;
-        self.picker_open=false;self.solar_open=false;
+        self.picker_open=false;self.solar_open=false;self.metric_open=None;self.last_metric=None;
         // 设置页的搜索框是「添加城市」用的草稿，切换城市不改动它。
         self.manual_city=position.is_some();self.active_position=position.clone();
         self.snapshot=self.cached_for(&city,position.as_ref()).cloned();

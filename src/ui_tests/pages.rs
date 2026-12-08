@@ -38,6 +38,7 @@ fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     let month = format!("{} 月", chrono::Local::now().date_naive().month());
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == month)));
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("今日累计"))));
+    assert!(!h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "部件（估）")));
 
     let process = h
         .ctx
@@ -49,6 +50,7 @@ fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     assert_eq!(h.app.settings.power_view, PowerView::Process);
     for _ in 0..30 { h.frame(vec![]); }
     assert!(h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "功耗（估）")));
+    assert!(!h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "按占用分摊（估）")));
     assert!(!h.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("覆盖"))));
 }
 

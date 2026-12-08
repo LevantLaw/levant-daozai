@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn weather_content_tap_switches_both_ways_with_a_short_transition(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for (x,y) in [(100.0,75.0),(270.0,82.0),(314.0,178.0)] {
+    for (x,y) in [(100.0,75.0),(100.0,140.0),(314.0,178.0)] {
         let mut h=H::new();h.app.settings.pet=false;
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,sunrise:Some("06:52".into()),sunset:Some("17:21".into()),..Default::default()});
         h.app.show_page(8);let p=H::local(x,y);h.hover(p,1.0);h.click(p);
@@ -20,14 +20,14 @@ fn weather_content_tap_switches_both_ways_with_a_short_transition(){
 #[test]
 fn weather_content_tap_keeps_other_controls_independent(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for (x,y,target) in [(375.0,crate::island::WEATHER_H-7.0,8),(394.0,18.0,8),(398.0,68.0,9),(20.0,68.0,7)] {
+    for (x,y,target) in [(375.0,crate::island::WEATHER_H-7.0,8),(394.0,18.0,8),(398.0,68.0,13),(20.0,68.0,7)] {
         let mut h=H::new();h.app.settings.pet=false;
         h.media=crate::music::NowPlaying{source:"cloudmusic.exe".into(),title:"歌曲".into(),artist:"歌手".into(),playing:true,..Default::default()};
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,..Default::default()});
         h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);
         let point=if x==394.0 {settings_button(&h)}else{H::local(x,y)};
         h.click(point);
-        assert!(!h.app.weather.solar_open,"操作 ({x},{y}) 不应触发日照切换");
+        assert!(!h.app.weather.detail_open(),"操作 ({x},{y}) 不应触发日照切换");
         assert_eq!(h.app.page(),target,"操作 ({x},{y}) 的页面跳转应保持不变");
         if y>200.0 {assert!(h.cmds.contains(&crate::island::Cmd::OpenUrl("https://open-meteo.com/".into())));}
         if x==394.0 {assert!(h.app.settings_open);}
@@ -72,6 +72,52 @@ fn weather_today_opens_solar_details_and_returns_to_forecast(){
     assert!(!h.app.weather.solar_open);
     h.hover(H::local(80.0,44.0),0.3);
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="日出 06:52")),"返回后应显示天气视图的日照入口");
+}
+
+#[test]
+fn weather_metric_tiles_open_hourly_details_with_switchable_tabs(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    use chrono::TimeZone;
+    let start=chrono_tz::Asia::Shanghai.with_ymd_and_hms(2026,10,28,9,0,0).single().unwrap().with_timezone(&chrono::Local).timestamp();
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,label:format!("{:02}:00",(9+i)%24),
+        humidity:Some(50+i as u32),wind:Some(8.0+i as f32),rain:Some(10+i as u32*3),precip:Some(0.2)}).collect();
+    let mut h=H::new();h.app.settings.pet=false;
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,humidity:Some(58),wind:Some(13.9),
+        days:vec![crate::weather::Day{label:"今天".into(),rain:60,..Default::default()}],hours,..Default::default()});
+    h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);
+    // 点风速小卡进入逐小时详情，而不是整页切到日照。
+    h.click(H::local(250.0,94.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Wind),"点风速小卡应进入风速详情");
+    assert!(!h.app.weather.solar_open);
+    h.hover(H::local(250.0,94.0),0.5);
+    for phrase in ["风速","14 km/h","未来 24 小时","现在","峰值","平均","日出日落","湿度","降水"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"风速详情缺少：{phrase}");
+    }
+    for label in ["40 km/h","20 km/h"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()==label)),"风速曲线应在顶部与中线标注 {label}");
+    }
+    h.hover(H::local(220.0,120.0),0.3);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="12:00  11 km/h")),"悬停曲线应提示数据点的时间与数值");
+    // 顶部页签在日照与三项指标之间切换。
+    h.click(H::local(204.0,45.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Humidity));
+    h.hover(H::local(204.0,45.0),0.5);
+    for phrase in ["湿度","58%","最高 73% · 最低 50%"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"湿度详情缺少：{phrase}");
+    }
+    h.click(H::local(294.0,45.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Rain));
+    h.hover(H::local(294.0,45.0),0.5);
+    for phrase in ["降水","10%","预计 4.8 mm"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"降水详情缺少：{phrase}");
+    }
+    h.hover(H::local(220.0,120.0),0.3);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="12:00  19%")),"悬停降水柱应提示概率");
+    h.click(H::local(150.0,45.0));
+    assert!(h.app.weather.solar_open);assert!(h.app.weather.metric_open.is_none(),"切回日照后应清空指标视图");
+    // 「返回天气」回到概览。
+    h.click(H::local(80.0,44.0));
+    assert!(!h.app.weather.detail_open());
 }
 
 #[test]
@@ -438,10 +484,10 @@ fn weather_page_shows_the_local_snapshot_and_forecast(){
             crate::weather::Day{label:"明天".into(),date:"2026-11-10".into(),high:14.5,low:4.7,code:2,rain:0},
             crate::weather::Day{label:"周三".into(),date:"2026-11-11".into(),high:17.4,low:5.0,code:2,rain:0},
             crate::weather::Day{label:"周四".into(),date:"2026-11-12".into(),high:19.2,low:8.2,code:61,rain:25},
-        ],at:chrono::Utc::now().timestamp()});
+        ],hours:vec![],at:chrono::Utc::now().timestamp()});
     h.app.show_page(8);h.hover(H::local(300.0,60.0),1.0);
     assert_eq!(h.app.page,8,"天气应是第九个页面");
-    for phrase in ["9°","毛毛雨","杭州","今天","明天","周三","周四","60%","体感","6°","湿度","58%","日出 06:52","日落 17:21"]{
+    for phrase in ["9°","毛毛雨","杭州","今天","明天","周三","周四","60%","降水","湿度","58%","日出 06:52","日落 17:21"]{
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"天气页缺少：{phrase}");
     }
     for s in &h.shapes{if let egui::Shape::Text(t)=&s.shape{assert!(s.clip_rect.contains_rect(t.visual_bounding_rect()),"天气页文字被裁切：{}",t.galley.text());}}
@@ -465,7 +511,7 @@ fn weather_page_explains_when_data_is_missing(){
 fn weather_chip_sits_after_the_clock_on_the_resident_bar(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let mut h=H::new();h.app.settings.pet=false;h.app.settings.tray_weather=false;
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],hours:vec![],at:chrono::Utc::now().timestamp()});
     for _ in 0..60{h.frame(vec![]);}
     let layout=h.app.resident.current();
     let clock=layout.x[crate::island::layout::bar::CLOCK].expect("时钟应常驻");
@@ -485,7 +531,7 @@ fn weather_chip_hides_without_data_or_when_the_page_is_hidden(){
     let mut h=H::new();h.app.settings.pet=false;h.app.settings.tray_weather=false;
     for _ in 0..60{h.frame(vec![]);}
     assert!(h.app.resident.current().x[crate::island::layout::bar::WEATHER].is_none(),"没有快照时不占位");
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:None,humidity:None,wind:None,code:0,day:true,high:None,low:None,sunrise:None,sunset:None,sun_times:None,days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:None,humidity:None,wind:None,code:0,day:true,high:None,low:None,sunrise:None,sunset:None,sun_times:None,days:vec![],hours:vec![],at:chrono::Utc::now().timestamp()});
     for _ in 0..60{h.frame(vec![]);}
     assert!(h.app.resident.current().x[crate::island::layout::bar::WEATHER].is_some(),"有快照时占位");
     h.app.settings.visible_pages[8]=false;
@@ -519,7 +565,7 @@ fn weather_resident_bar_preview(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_WEATHER_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
     let mut h=H::new();h.app.settings.pet=false;
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],hours:vec![],at:chrono::Utc::now().timestamp()});
     let mut raster=crate::preview_raster::Raster::new(1280,380);
     for frame in 0..90{
         let t=frame as f64/60.0;let env=Env{t,clock:"18:07:00".into(),battery:Some(80),charging:false,..Default::default()};
@@ -533,7 +579,7 @@ fn weather_resident_bar_preview(){
     }
     // 设置页「常驻排列」预览：天气徽标有独立位置。换一个 H，避免复用纹理缓存。
     let mut h=H::new();h.app.settings.pet=false;h.quota_accounts(1);
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],at:chrono::Utc::now().timestamp()});
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{condition:None,attributions:vec![],place:"杭州".into(),position:None,auto:false,temp:9.0,feels:Some(5.6),humidity:Some(58),wind:Some(13.9),code:51,day:true,high:Some(15.2),low:Some(6.8),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,days:vec![],hours:vec![],at:chrono::Utc::now().timestamp()});
     let mut raster=crate::preview_raster::Raster::new(1200,300);
     for frame in 0..3{
         let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(600.0,150.0))),time:Some(frame as f64),
@@ -612,6 +658,50 @@ fn weather_icon_atlas_preview(){
 }
 
 #[test]
+#[ignore="按需导出湿度、风速、降水详情页"]
+fn weather_metric_preview(){
+    use chrono::TimeZone;
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_WEATHER_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
+    let start=chrono_tz::Asia::Shanghai.with_ymd_and_hms(2026,11,11,14,0,0).single().unwrap().timestamp();
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,label:format!("{:02}:00",(14+i)%24),
+        humidity:Some(52+(i as u32*7)%38),wind:Some(6.0+((i as f32)*0.9).sin().abs()*14.0),
+        rain:Some((10+i as u32*4)%80),precip:Some(if i%3==0{0.4}else{0.0})}).collect();
+    for (name,metric,skin) in [("weather-detail-humidity",crate::weather::Metric::Humidity,crate::model::Skin::ALL[0]),
+        ("weather-detail-wind",crate::weather::Metric::Wind,crate::model::Skin::ALL[0]),
+        ("weather-detail-rain",crate::weather::Metric::Rain,crate::model::Skin::ALL[0]),
+        ("weather-detail-rain-cream",crate::weather::Metric::Rain,crate::model::Skin::Cream)] {
+        let mut h=H::new();h.app.settings.pet=false;h.app.settings.skin=skin;
+        h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,humidity:Some(58),wind:Some(12.4),
+            high:Some(23.0),low:Some(15.0),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),
+            days:vec![crate::weather::Day{label:"今天".into(),rain:60,..Default::default()}],hours:hours.clone(),
+            at:start,..Default::default()});
+        h.app.weather.metric_open=Some(metric);h.app.weather.last_metric=Some(metric);
+        h.app.show_page(8);
+        let (w,hgt)=(crate::island::CANVAS_W,WIN_H);
+        let mut raster=feature_raster_sized(w,hgt);
+        for frame in 0..90 {
+            h.t+=1.0/60.0;
+            let cursor=H::local(250.0,110.0);
+            let env=Env{t:h.t,clock:"14:08:00".into(),today:"2026-11-11".into(),date:"11月11日 周三".into(),cursor:Some(cursor),battery:Some(76),bt_ready:true,..Default::default()};
+            let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(w,hgt))),time:Some(h.t),focused:true,
+                events:vec![egui::Event::PointerMoved(cursor)],viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(2.0),..Default::default()})).collect(),..Default::default()};
+            let output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx,|ui|{
+                h.app.frame(ui,Rect::from_min_size(ui.max_rect().min,Vec2::new(WIN_W,hgt)),&env);
+            });});
+            raster.update_textures(&output.textures_delta);
+            if frame==89 {
+                raster.buf.fill([0.20,0.24,0.32,1.0]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);
+                let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);
+                let image=image::RgbaImage::from_raw((w*2.0)as u32,(hgt*2.0)as u32,rgba).unwrap();
+                image::imageops::crop_imm(&image,200,0,880,(h.app.expanded_height()*2.0+24.0)as u32).to_image().save(dest.join(format!("{name}.png"))).unwrap();
+            }
+            raster.free_textures(&output.textures_delta);
+        }
+    }
+}
+
+#[test]
 #[ignore="按需导出天气设置页，检查排版"]
 fn weather_settings_preview(){
     use crate::island::settings_theme::SettingsTheme;
@@ -624,7 +714,7 @@ fn weather_settings_preview(){
         h.app.weather.selected_city=Some(current.clone());h.app.weather.active_position=Some(current.clone());
         h.app.settings.weather_position=Some(current.clone());h.app.settings.weather_saved=vec![current.clone(),crate::weather::Position{lat:31.23,lon:121.47,label:"上海".into(),region:"上海 · 中国".into()}];
         h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,code:2,day:true,feels:Some(18.0),humidity:Some(58),wind:Some(12.0),high:Some(23.0),low:Some(15.0),
-            sunrise:Some("06:52".into()),sunset:Some("17:21".into()),at:chrono::Utc::now().timestamp(),..Default::default()});
+            sunrise:Some("06:52".into()),sunset:Some("17:21".into()),days:vec![crate::weather::Day{label:"今天".into(),rain:40,..Default::default()}],at:chrono::Utc::now().timestamp(),..Default::default()});
         h.app.weather.snapshot.as_mut().unwrap().position=Some(current);
         if dropdown {
             h.app.weather.city_input="佛山".into();

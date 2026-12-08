@@ -115,32 +115,16 @@ impl App {
         let max = self.peak(|s| s.power_total, 60.0).unwrap_or(0.0).max(10.0) * 1.2;
         let detail = (r.power_cpu.is_some() || r.power_gpu.is_some())
             .then(|| format!("CPU {} · GPU {}", watts1(r.power_cpu), watts1(r.power_gpu)));
-        self.power_summary(
-            c,
-            "总功耗",
-            r.power_total,
-            r.power_total_source.label(),
-            source_color(r.power_total_source),
-            detail,
-            |s| s.power_total,
-            max,
-        );
+        let source = matches!(r.power_total_source, PowerSource::Platform | PowerSource::Battery)
+            .then_some(r.power_total_source.label());
+        self.power_summary(c, "总功耗", r.power_total, source, source_color(r.power_total_source), detail, |s| s.power_total, max);
         self.power_energy_line(c, PowerView::System);
         self.power_flow(c, &power_parts(r, total), r.power_total_source);
     }
 
     fn power_process(&self, c: &Card, r: &Reading) {
         let max = self.peak(|s| s.process_power_sum, 60.0).unwrap_or(0.0).max(5.0) * 1.2;
-        self.power_summary(
-            c,
-            "进程合计",
-            r.process_power_sum,
-            "按占用分摊（估）",
-            PROCESS,
-            None,
-            |s| s.process_power_sum,
-            max,
-        );
+        self.power_summary(c, "进程合计", r.process_power_sum, None, PROCESS, None, |s| s.process_power_sum, max);
         self.power_energy_line(c, PowerView::Process);
         c.text(LEFT + 4.0, 140.0, "程序", 8.8, W::Regular, MUTED, H::Left);
         c.text(222.0, 140.0, "CPU", 8.8, W::Regular, MUTED, H::Right);
@@ -183,22 +167,26 @@ impl App {
         c: &Card,
         title: &str,
         value: Option<f32>,
-        source: &str,
+        source: Option<&str>,
         source_color: Color32,
         detail: Option<String>,
         series: impl Fn(&Reading) -> Option<f32>,
         max: f32,
     ) {
-        c.fill(LEFT, 38.0, RIGHT - LEFT, 72.0, 11.0, SURFACE);
-        c.stroke(LEFT + 0.5, 38.5, RIGHT - LEFT - 1.0, 71.0, 10.5, 1.0, alpha(INK, 0.06));
+        c.fill(LEFT, 38.0, RIGHT - LEFT, 88.0, 11.0, SURFACE);
+        c.stroke(LEFT + 0.5, 38.5, RIGHT - LEFT - 1.0, 87.0, 10.5, 1.0, alpha(INK, 0.06));
         c.text(LEFT + 12.0, 53.0, title, 9.0, W::Regular, MUTED, H::Left);
         if let Some(detail) = detail {
             let x = LEFT + 12.0 + c.text_w(title, 9.0, W::Regular) + 8.0;
             let width = (LEFT + 205.0 - x - 6.0).max(0.0);
             c.text(x, 53.0, &c.fit(&detail, 8.2, W::Regular, width), 8.2, W::Regular, MUTED, H::Left);
         }
-        c.text(LEFT + 12.0, 80.0, &watts1(value), 27.0, W::Bold, if value.is_some() { INK } else { FAINT }, H::Left);
-        power_chip(c, LEFT + 12.0, 97.0, source, source_color);
+        let value_text = watts1(value);
+        c.text(LEFT + 12.0, 80.0, &value_text, 27.0, W::Bold, if value.is_some() { INK } else { FAINT }, H::Left);
+        if let Some(source) = source {
+            let x = LEFT + 12.0 + c.text_w(&value_text, 27.0, W::Bold) + 10.0;
+            power_chip(c, x, 70.0, source, source_color);
+        }
         c.text(LEFT + 205.0, 53.0, "最近 60 秒", 8.8, W::Regular, MUTED, H::Left);
         self.trend(c, series, max, source_color, [LEFT + 205.0, 57.0, 126.0, 46.0]);
     }
@@ -213,7 +201,7 @@ impl App {
             self.settings.power_currency.symbol(),
             cost
         );
-        c.text(LEFT, 116.0, &c.fit(&text, 8.5, W::Regular, RIGHT - LEFT), 8.5, W::Regular, MUTED, H::Left);
+        c.text(LEFT + 12.0, 101.0, &c.fit(&text, 8.5, W::Regular, RIGHT - LEFT - 24.0), 8.5, W::Regular, MUTED, H::Left);
         self.power_heatmap(c, view);
     }
 
@@ -223,10 +211,10 @@ impl App {
         let max = days.iter().map(|(_, wh)| *wh).fold(0.0, f64::max).max(0.001);
         let (cell, gap) = (7.0, 2.0);
         let width = days.len() as f32 * cell + days.len().saturating_sub(1) as f32 * gap;
-        let x0 = RIGHT - width;
-        let y = 120.0;
+        let x0 = RIGHT - 12.0 - width;
+        let y = 108.0;
         let today = chrono::Local::now().date_naive();
-        c.text(LEFT, 126.0, &format!("{} 月", today.month()), 8.0, W::Regular, FAINT, H::Left);
+        c.text(LEFT + 12.0, 115.0, &format!("{} 月", today.month()), 8.0, W::Regular, FAINT, H::Left);
         for (i, (date, wh)) in days.iter().enumerate() {
             let x = x0 + i as f32 * (cell + gap);
             if *date > today {
