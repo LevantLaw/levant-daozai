@@ -945,22 +945,29 @@ impl App {
         paint::chevron(c, 398.0, arrow_y, 1.0, rh, rp);
         if l.clicked() { self.navigate_page(false); }
         if r.clicked() { self.navigate_page(true); }
-        // 页码豆：宽度由弹簧驱动，整行实时居中；当前页是白色长条
+        // 页码豆：宽度由弹簧驱动，整行实时居中；当前页是白色长条。
+        // 第一颗（排序第一的页面，也是启动默认页）画成小房子，表示主页。
         let gap = 4.0;
         // 分页圆点贴着面板下沿；页面内容上移时圆点保持原位。
         let dot_y=self.expanded_height()-STATUS_H-7.2+PAGE_RAISE;
-        let total: f32 = pages.iter().map(|page| self.dots[*page].pos).sum::<f32>() + gap * (pages.len()-1) as f32;
+        let home=pages.first().copied();
+        let width=|page:usize| if Some(page)==home {7.0} else {self.dots[page].pos.max(3.0)};
+        let total: f32 = pages.iter().map(|page| width(*page)).sum::<f32>() + gap * (pages.len()-1) as f32;
         let mut x = PW / 2.0 - total / 2.0;
         let mut clicked = None;
         for i in pages {
-            let w = self.dots[i].pos.max(3.0);
-            let on = anim::remap(w, 4.0, 16.0);
+            let w = width(i);
+            let on = anim::remap(self.dots[i].pos, 4.0, 16.0);
             let col = paint::mix(Color32::from_rgb(92, 92, 96), theme::WHITE, on);
-            c.fill(x, dot_y - 2.0, w, 4.0, 2.0, col);
             let hr = c.hit(x - 2.0, dot_y - 6.0, w + 4.0, 12.0, ("dot", i));
             hr.clone().on_hover_text(PAGE_NAMES[i]);
-            if hr.hovered() && i != self.page {
-                c.fill(x - 1.0, dot_y - 3.0, w + 2.0, 6.0, 3.0, Color32::from_white_alpha(28));
+            let hover = hr.hovered() && i != self.page;
+            if Some(i) == home {
+                if hover { c.fill(x - 1.5, dot_y - 4.0, w + 3.0, 8.0, 4.0, Color32::from_white_alpha(20)); }
+                house_glyph(c, x + w / 2.0, dot_y, col);
+            } else {
+                c.fill(x, dot_y - 2.0, w, 4.0, 2.0, col);
+                if hover { c.fill(x - 1.0, dot_y - 3.0, w + 2.0, 6.0, 3.0, Color32::from_white_alpha(28)); }
             }
             if hr.clicked() {
                 clicked = Some(i);
@@ -971,6 +978,11 @@ impl App {
             let position=|page|self.settings.page_order.iter().position(|p|*p==page).unwrap();
             let dir = if position(i) > position(self.page) { 1.0 } else { -1.0 };
             self.go(i, dir);
+        }
+        /// 主页标记：一颗实心小房子，代替第一颗页码豆。
+        fn house_glyph(c: &Card, cx: f32, cy: f32, color: Color32) {
+            c.poly(&[(cx, cy - 3.0), (cx - 3.2, cy - 0.6), (cx + 3.2, cy - 0.6)], color);
+            c.poly(&[(cx - 2.3, cy - 0.9), (cx + 2.3, cy - 0.9), (cx + 2.3, cy + 2.4), (cx - 2.3, cy + 2.4)], color);
         }
     }
 

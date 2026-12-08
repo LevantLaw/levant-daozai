@@ -18,6 +18,17 @@ fn arrows_and_dots_switch_pages() {
     assert_eq!(h.app.page, 2);
 }
 #[test]
+fn first_page_dot_is_a_house_and_stays_clickable(){
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.show_page(1);
+    h.hover(Pos2::new(WIN_W / 2.0, 12.0), 1.0);
+    let home = h.ctx.read_response(egui::Id::new(("card", true, ("dot", 0)))).expect("第一颗点应存在");
+    assert!(home.rect.width() > 8.0, "第一颗点应是房子图标，比普通圆点宽");
+    h.click(home.rect.center());
+    assert_eq!(h.app.page(), 0, "点房子应回到排序第一页");
+}
+#[test]
 fn power_page_has_two_tabs_and_keeps_hardware_separate() {
     use crate::performance::PowerView;
     use chrono::Datelike;
@@ -312,7 +323,8 @@ fn page_visibility_skips_hidden_pages_in_every_navigation_control() {
         assert_eq!(h.app.page,expected);
         h.hover(H::local(300.0,60.0),0.7);
     }
-    h.click(H::local(PW/2.0+6.0,132.8));
+    let dot = h.ctx.read_response(egui::Id::new(("card", true, ("dot", 2)))).expect("页面 2 的圆点应存在");
+    h.click(dot.rect.center());
     assert_eq!(h.app.page,2,"底部圆点应仅包含启用的页面");
     h.hover(H::local(300.0,60.0),0.7);
     h.frame(vec![egui::Event::Key{key:egui::Key::ArrowRight,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
