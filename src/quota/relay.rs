@@ -50,7 +50,7 @@ impl Quota {
     }
     pub fn compact(&self) -> String {
         let Some(a) = self.primary() else { return self.unavailable_text().into() };
-        if matches!(a.scope,Scope::Subscription){format!("{}剩余 {}",a.label,a.remaining_text())}else{a.remaining_text()}
+        if a.percent_limit(){format!("{}剩余 {}",a.label,a.remaining_text())}else{a.remaining_text()}
     }
     pub fn full(&self) -> String {
         let mut rows = vec![self.source.clone()];
@@ -67,15 +67,21 @@ impl Quota {
     }
 }
 impl Amount {
+    fn percent_limit(&self)->bool{
+        matches!(self.scope,Scope::Subscription)
+            // 旧版把兼容计费接口的有限额度存为 Unknown。
+            || matches!(self.scope,Scope::Unknown) && self.label=="计费额度" && self.unit=="站点单位"
+                && self.used.is_some_and(|n|n.is_finite() && n>=0.0) && self.limit!=Some(100_000_000.0)
+    }
     fn displayable(&self)->bool{
         !self.unlimited&&self.remaining.is_some_and(f64::is_finite)&&match self.scope{
-            Scope::Account|Scope::Reported=>true,Scope::Subscription=>self.limit.is_some_and(|n|n.is_finite()&&n>0.0),_=>false,
+            Scope::Account|Scope::Reported=>true,_ if self.percent_limit()=>self.limit.is_some_and(|n|n.is_finite()&&n>0.0),_=>false,
         }
     }
     pub fn remaining_text(&self)->String{
         if !self.displayable(){return "额度暂不可查询".into();}
         let remaining=self.remaining.unwrap();
-        if matches!(self.scope,Scope::Subscription){format!("{:.0}%",(remaining/self.limit.unwrap()*100.0).clamp(0.0,100.0))}else{format!("{} {}",number(remaining),self.unit)}
+        if self.percent_limit(){format!("{:.0}%",(remaining/self.limit.unwrap()*100.0).clamp(0.0,100.0))}else{format!("{} {}",number(remaining),self.unit)}
     }
 }
 fn number(n:f64)->String {
@@ -509,7 +515,8 @@ mod tests {
         }},||false,AUTO_TIMEOUT).unwrap();
         assert_eq!(kind,Kind::OneApi);assert_eq!(paths.len(),MAX_PROBE_REQUESTS);
         let q=snapshot.relay.unwrap();assert_eq!(q.source,"兼容计费接口");assert_eq!(q.amounts[0].remaining,Some(75.0));assert_eq!(q.amounts[0].unit,"站点单位");
-        assert!(q.full().contains("余额暂不可查询"));assert!(!q.full().contains("USD")&&!q.full().contains('$'));
+        assert_eq!(q.primary().unwrap().remaining_text(),"75%");assert!(q.full().contains("剩余 75%"));
+        assert!(!q.full().contains("余额暂不可查询"));assert!(!q.full().contains("USD")&&!q.full().contains('$'));
     }
     #[test]
     fn auto_stops_on_broken_recognized_quota_instead_of_accepting_a_different_balance(){

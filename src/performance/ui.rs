@@ -205,6 +205,7 @@ fn resident_value(m: Metric, r: &Reading) -> String {
         Metric::Ram => percent(r.ram()),
         Metric::Vram => r.video_memory.map_or_else(|| "—".into(), |(used, _)| format!("{:.1} GB", used as f64 / GB)),
         Metric::GpuTemp => r.gpu_temp.map_or_else(|| "—".into(), |t| format!("{t:.0}°C")),
+        Metric::CpuTemp => r.cpu_temp.map_or_else(|| "—".into(), |t| format!("{t:.0}°C")),
         Metric::Download => speed(r.network[0]),
         Metric::Upload => speed(r.network[1]),
         Metric::Read => speed(r.disk[0]),
@@ -215,6 +216,7 @@ fn metric_color(m: Metric) -> Color32 {
     match m {
         Metric::Cpu => CPU_COLOR,
         Metric::Gpu | Metric::Vram | Metric::GpuTemp => GPU,
+        Metric::CpuTemp => CPU_COLOR,
         Metric::Ram => RAM,
         Metric::Download => NET,
         Metric::Upload => secondary(NET),
@@ -1155,7 +1157,7 @@ impl App {
         c.centered_text(HERO_X, HERO_Y + 15., unit, 9., W::Regular, MUTED, H::Center);
     }
     /// 左列大环下面的四行读数。
-    fn hero_rows(&self, c: &Card, rows: [(&str, String, Color32); 4]) {
+    fn hero_rows<'a>(&self, c: &Card, rows: impl IntoIterator<Item = (&'a str, String, Color32)>) {
         for (i, (label, value, ink)) in rows.into_iter().enumerate() {
             let base = 238. + i as f32 * 24.;
             c.text(LEFT, base, label, 9.5, W::Regular, MUTED, H::Left);
@@ -1236,12 +1238,13 @@ impl App {
     fn performance_cpu(&self, c: &Card, r: &Reading, color: Color32, t: f64) {
         self.hero(c, "cpu", r.cpu, &percent(r.cpu), "占用", color);
         let user = r.cpu.zip(r.cpu_kernel).map(|(all, kernel)| (all - kernel).max(0.));
-        self.hero_rows(c, [
+        let temperature_row = r.cpu_temp.map(|temp| ("温度", format!("{temp:.0} °C"), temperature_color(Some(temp))));
+        self.hero_rows(c, temperature_row.into_iter().chain([
             ("频率", r.cpu_mhz.map_or_else(|| "—".into(), |m| format!("{:.2} GHz", m / 1000.)), INK),
             ("用户态", percent(user), INK),
             ("内核态", percent(r.cpu_kernel), INK),
             ("一分钟峰值", percent(self.peak(|s| s.cpu, 60.)), INK),
-        ]);
+        ]));
         let user_peak = self.peak(|s| s.cpu, 60.).map(|p| format!("峰值 {p:.0}%")).unwrap_or_default();
         self.section(c, VIZ_Y - 7., "最近一分钟", &user_peak, FAINT);
         self.trend(c, |s| s.cpu, 100., color, [COL_X, VIZ_Y, COL_W, 56.]);

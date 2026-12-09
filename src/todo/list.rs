@@ -122,14 +122,20 @@ impl TodoList {
                 // 每周重复的标记写成 `r<星期位>`（旧版本读到会当作未完成的普通待办）。
                 let mut parts = line.splitn(3, '|');
                 let flag = parts.next().unwrap_or("o");
+                let plain_flag = flag.strip_prefix("@plain:");
+                let flag = plain_flag.unwrap_or(flag);
                 let when = parts.next().unwrap_or("-");
                 let raw = parts.next().unwrap_or("").trim();
                 let repeat = flag.strip_prefix('r').and_then(|bits| bits.parse::<u8>().ok()).unwrap_or(0) & REPEAT_ALL;
-                let (due, reminded_field, text) = if let Some(rest) = raw.strip_prefix("@due:") {
+                let (due, reminded_field, text) = if let Some(rest) = raw.strip_prefix("@due:").filter(|_| plain_flag.is_none()) {
                     let mut fields = rest.splitn(3, '|');
-                    let due = fields.next().unwrap_or("").to_string();
-                    let reminded = fields.next().unwrap_or("0").to_string();
-                    (Some(due), reminded, fields.next().unwrap_or("").to_string())
+                    match (fields.next(), fields.next(), fields.next()) {
+                        (Some(due), Some(reminded), Some(text)) if !text.is_empty() => {
+                            (Some(due.to_string()), reminded.to_string(), text.to_string())
+                        }
+                        // 不完整的提醒字段先保留原文，避免旧数据被整条丢弃。
+                        _ => (None, "0".to_string(), raw.to_string()),
+                    }
                 } else { (None, "0".to_string(), raw.to_string()) };
                 if text.is_empty() {
                     continue;
@@ -169,6 +175,7 @@ impl TodoList {
                 let reminded = if i.is_repeating() { i.reminded_on.clone().unwrap_or_else(|| "0".into()) } else { (i.reminded as u8).to_string() };
                 match &i.due {
                     Some(due) => format!("{state}|@due:{due}|{reminded}|{text}\n"),
+                    None if text.trim_start().starts_with("@due:") => format!("@plain:{state}|{text}\n"),
                     None => format!("{state}|{text}\n"),
                 }
             })
@@ -201,6 +208,22 @@ impl TodoList {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn todo_text_starting_with_due_prefix_round_trips_literally() {
+        for text in ["@due: 复查合同", "@due:2026-12-08 09:00|0|整理"] {
+            let list = TodoList { items: vec![TodoItem::new(text)] };
+            let restored = TodoList::parse(&list.serialize());
+            assert_eq!(restored.items.len(), 1);
+            assert_eq!(restored.items[0].text, text);
+            assert!(restored.items[0].due.is_none());
+        }
+        let recovered = TodoList::parse("o|-|@due: 复查合同\nx|2026-12-05|@due:2026-12-05 09:00|1|真实提醒\n");
+        assert_eq!(recovered.items.len(), 2);
+        assert_eq!(recovered.items[0].text, "@due: 复查合同");
+        assert_eq!(recovered.items[1].due.as_deref(), Some("2026-12-05 09:00"));
+        assert!(recovered.items[1].reminded && recovered.items[1].done_on.is_some());
+    }
+
     #[test]
     fn weekly_todos_round_trip_and_reset_each_day() {
         // 2026-11-02 是周一。

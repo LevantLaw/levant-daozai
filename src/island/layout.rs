@@ -465,7 +465,7 @@ impl App {
             let current_id=&self.settings.display_id;
             let monitor=if *current_id==drag.original_display {drag.original_monitor.as_ref()}else{Some(current_id)};
             let disconnected=monitor.is_some_and(|id|!self.displays.iter().any(|d|d.id==*id));
-            if disconnected || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
+            if disconnected || env.fullscreen_hidden || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
                 // 取消或拔屏：整组恢复拖动前的位置，不写配置。
                 self.settings.display_id=drag.original_display;
                 (self.settings.dock,self.settings.island_offset)=drag.original;
@@ -722,8 +722,9 @@ impl App {
     pub(crate) fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
         let k=self.settings.motion_speed.factor().powi(2);
-        if self.position_drag.is_some() {
-            // 拿起后面板快速收成常驻形态；放大效果由 `drag_scale` 叠加在外形上。
+        if self.fullscreen_hidden || self.position_drag.is_some() {
+            // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停；
+            // 拿起后面板快速收成常驻形态，放大效果由 `drag_scale` 叠加在外形上。
             self.mark_open(false);
             self.hover_lock=true;
             self.hover_since=None;
@@ -734,6 +735,10 @@ impl App {
             self.h.tune(CLOSE.0*k, CLOSE.1);
             self.w.target=bw;
             self.h.target=bh;
+            if self.fullscreen_hidden {
+                self.w.snap(bw);
+                self.h.snap(bh);
+            }
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);

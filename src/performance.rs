@@ -10,12 +10,12 @@ pub(crate) mod ui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Metric {
-    Cpu, Gpu, Ram, Vram, GpuTemp, Download, Upload, Read, Write,
+    Cpu, Gpu, Ram, Vram, GpuTemp, CpuTemp, Download, Upload, Read, Write,
 }
 
 impl Metric {
-    pub(crate) const ALL: [Self; 9] = [
-        Self::Cpu, Self::Gpu, Self::Ram, Self::Vram, Self::GpuTemp,
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Cpu, Self::Gpu, Self::Ram, Self::Vram, Self::GpuTemp, Self::CpuTemp,
         Self::Download, Self::Upload, Self::Read, Self::Write,
     ];
     pub(crate) const RATE_PAIRS: [[Self; 2]; 2] = [
@@ -25,7 +25,7 @@ impl Metric {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Cpu => "CPU", Self::Gpu => "GPU", Self::Ram => "内存", Self::Vram => "显存",
-            Self::GpuTemp => "显卡温度", Self::Download => "下载", Self::Upload => "上传",
+            Self::GpuTemp => "显卡温度", Self::CpuTemp => "CPU 温度", Self::Download => "下载", Self::Upload => "上传",
             Self::Read => "磁盘读", Self::Write => "磁盘写",
         }
     }
@@ -42,7 +42,7 @@ impl Metric {
     fn width(self) -> f32 {
         match self {
             Self::Cpu | Self::Gpu | Self::Ram => 52.,
-            Self::Vram | Self::GpuTemp => 68.,
+            Self::Vram | Self::GpuTemp | Self::CpuTemp => 68.,
             _ => BarStyle::RATE_WIDTH,
         }
     }
@@ -346,6 +346,7 @@ pub(crate) struct Reading {
     pub memory: Option<(u64, u64)>,
     pub gpu_name: String,
     pub gpu_temp: Option<f32>,
+    pub cpu_temp: Option<f32>,
     pub video_memory: Option<(u64, u64)>,
     /// 共享显存（显卡借用的系统内存）的已用和上限；核显主要用它。
     pub shared_memory: Option<(u64, u64)>,

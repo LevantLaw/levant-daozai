@@ -64,51 +64,50 @@ impl Drop for NotificationSubscription<'_> {
     fn drop(&mut self) { let _ = self.0.RemoveNotificationChanged(self.1); }
 }
 
-// 事件合并后再取快照，兜底补读静默更新及事件通道未报告的通知。
-const NOTIFICATION_RECONCILE: Duration = Duration::from_secs(20);
-const NOTIFICATION_POLL_FALLBACK: Duration = Duration::from_secs(5);
-const NOTIFICATION_BATCH: Duration = Duration::from_millis(200);
-const NOTIFICATION_MIN_GAP: Duration = Duration::from_millis(750);
+use super::cadence::{Backoff, RefreshWindow, LOG_RETRY, SNAPSHOT_RETRY};
+
 const NOTIFICATION_ACCOUNT_SAMPLE: Duration = Duration::from_secs(1);
 
 fn wait_for_notification_refresh(
     stop: &NotificationEvent, change: &NotificationEvent, native: bool,
-    log: &mut Option<NotificationLog>, retry: bool, mut sample_accounts: impl FnMut(),
+    log: &mut Option<NotificationLog>, log_retry: &mut Backoff,
+    retry_at: Option<Instant>, mut sample_accounts: impl FnMut(),
 ) -> Result<bool> {
     use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows::Win32::System::Threading::WaitForMultipleObjects;
 
     let start = Instant::now();
-    let fallback = start + NOTIFICATION_POLL_FALLBACK;
+    let mut refresh = RefreshWindow::new(start, native || log.is_some(), retry_at);
     let mut sample_at = start + NOTIFICATION_ACCOUNT_SAMPLE;
-    let mut deadline = if native || log.is_some() { start + NOTIFICATION_RECONCILE } else { fallback };
-    if retry { deadline = fallback; }
     loop {
         if stop.is_signaled() { return Ok(false); }
         let now = Instant::now();
-        if now >= deadline { return Ok(true); }
+        if now >= refresh.deadline() { return Ok(true); }
         if now >= sample_at {
             // QQ 归属需要连续的账号样本，只枚举进程和窗口，无须读取通知列表。
             sample_accounts();
             sample_at = Instant::now() + NOTIFICATION_ACCOUNT_SAMPLE;
         }
-        let remaining = deadline.min(sample_at).saturating_duration_since(Instant::now());
+        let remaining = refresh.deadline().min(sample_at).saturating_duration_since(Instant::now());
         let mut handles = [stop.handle(), change.handle(), stop.handle()];
-        let count = if let Some(log) = log.as_ref() { handles[2] = log.event(); 3 } else { 2 };
+        let count = if !refresh.listens_for_changes() { 1 }
+            else if let Some(log) = log.as_ref() { handles[2] = log.event(); 3 }
+            else if native { 2 } else { 1 };
         let wait = unsafe { WaitForMultipleObjects(&handles[..count], false, remaining.as_millis().max(1) as u32) };
-        let dirty = match wait {
+        match wait {
             WAIT_OBJECT_0 => return Ok(false),
-            WAIT_TIMEOUT => continue,
-            wait if wait.0 == WAIT_OBJECT_0.0 + 1 => true,
+            WAIT_TIMEOUT => (),
+            wait if wait.0 == WAIT_OBJECT_0.0 + 1 => refresh.dirty(Instant::now()),
             wait if wait.0 == WAIT_OBJECT_0.0 + 2 => match log.as_ref().unwrap().drain() {
-                Ok(received) => received,
-                Err(_) => { *log = None; deadline = deadline.min(fallback); false }
+                Ok(true) => { *log_retry = LOG_RETRY; refresh.dirty(Instant::now()); },
+                Ok(false) => (),
+                Err(_) => {
+                    *log = None;
+                    let _ = log_retry.failed(Instant::now());
+                    refresh.source_lost();
+                }
             },
             _ => return Err(windows::core::Error::from_win32()),
-        };
-        if dirty {
-            let ready = (Instant::now() + NOTIFICATION_BATCH).max(start + NOTIFICATION_MIN_GAP);
-            deadline = deadline.min(ready);
         }
     }
 }
@@ -302,6 +301,8 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::instant_messaging::Noti
             };
             let subscription = listener.NotificationChanged(&handler).ok().map(|token| NotificationSubscription(&listener, token));
             let mut log = None;
+            let mut log_retry = LOG_RETRY;
+            let mut snapshot_retry = SNAPSHOT_RETRY;
             let channels=crate::instant_messaging::Messenger::ALL.into_iter().filter(|client|client.adapter().capture==crate::instant_messaging::Capture::SystemToast)
                 .filter(|client|filter.allows(client.adapter().notification_id)).map(channel_status).collect::<Vec<_>>().join("\n");
             let mut baseline=baseline;
@@ -310,7 +311,12 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::instant_messaging::Noti
             loop {
                 if stopped.is_signaled(){return Ok(());}
                 // 常规桌面安装没有 MSIX 包身份，Windows 可能拒绝注册 WinRT 回调。
-                if subscription.is_none() && log.is_none(){log=NotificationLog::subscribe().ok();}
+                if subscription.is_none() && log.is_none() && log_retry.is_due(Instant::now()) {
+                    match NotificationLog::subscribe() {
+                        Ok(wake) => log = Some(wake),
+                        Err(_) => { let _ = log_retry.failed(Instant::now()); }
+                    }
+                }
                 let (items,count)=match listener.GetAccessStatus().and_then(|access|{
                     if access!=UserNotificationListenerAccessStatus::Allowed{return Ok(None);}
                     let items=listener.GetNotificationsAsync(NotificationKinds::Toast)?.get()?;let count=items.Size()?;
@@ -321,7 +327,8 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::instant_messaging::Noti
                     Err(error)=>{
                         let status=format!("Windows 通知暂时读取失败：{} · 将自动重试",error.code());
                         if status!=last_status{send(Incoming::Status(status.clone()));last_status=status;}
-                        if !wait_for_notification_refresh(&stopped,&change,subscription.is_some(),&mut log,true,||accounts.sample())?{return Ok(());}
+                        let retry_at=snapshot_retry.failed(Instant::now());
+                        if !wait_for_notification_refresh(&stopped,&change,subscription.is_some(),&mut log,&mut log_retry,Some(retry_at),||accounts.sample())?{return Ok(());}
                         continue;
                     }
                 };
@@ -364,7 +371,9 @@ fn connect_inner(ctx:eframe::egui::Context,filter:crate::instant_messaging::Noti
                     if !send(Incoming::Status(status.clone())){return Ok(());}
                     last_status=status;
                 }
-                if !wait_for_notification_refresh(&stopped,&change,subscription.is_some(),&mut log,!complete,||accounts.sample())?{return Ok(());}
+                let retry_at = if complete { snapshot_retry = SNAPSHOT_RETRY; None }
+                    else { Some(snapshot_retry.failed(Instant::now())) };
+                if !wait_for_notification_refresh(&stopped,&change,subscription.is_some(),&mut log,&mut log_retry,retry_at,||accounts.sample())?{return Ok(());}
             }
         };
         if let Err(e) = run() {
@@ -452,7 +461,8 @@ mod tests {
         let (sender,receiver)=mpsc::channel();let (sampled,samples)=mpsc::channel();
         std::thread::spawn(move || {
             let change=NotificationEvent::new(false).unwrap();
-            let result=wait_for_notification_refresh(&stopped,&change,true,&mut None,false,||{let _=sampled.send(());});
+            let mut retry=LOG_RETRY;
+            let result=wait_for_notification_refresh(&stopped,&change,true,&mut None,&mut retry,None,||{let _=sampled.send(());});
             sender.send(result.unwrap()).unwrap();
         });
         assert_eq!(samples.recv_timeout(Duration::from_secs(3)),Ok(()));
@@ -467,9 +477,10 @@ mod tests {
         change.signal();
         change.signal();
         let started=Instant::now();
-        assert!(wait_for_notification_refresh(&stop,&change,true,&mut None,false,||{}).unwrap());
-        assert!(started.elapsed()>=NOTIFICATION_MIN_GAP);
-        assert!(started.elapsed()<NOTIFICATION_POLL_FALLBACK);
+        let mut retry=LOG_RETRY;
+        assert!(wait_for_notification_refresh(&stop,&change,true,&mut None,&mut retry,None,||{}).unwrap());
+        assert!(started.elapsed()>=Duration::from_millis(750));
+        assert!(started.elapsed()<Duration::from_secs(2));
         assert!(!change.is_signaled());
     }
 }

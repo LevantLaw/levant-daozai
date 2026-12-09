@@ -84,6 +84,7 @@ struct H {
     system_idle: Option<f64>,
     screen_locked: bool,
     fullscreen: bool,
+    fullscreen_game: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
@@ -96,7 +97,7 @@ impl H {
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,closing_tail:false,page_transition:false,shapes:Vec::new(), bt:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,closing_tail:false,page_transition:false,shapes:Vec::new(), bt:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.t += 1.0 / 60.0;
@@ -109,6 +110,8 @@ impl H {
             focused: true,
             ..Default::default()
         };
+        let monitor=crate::os::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+        let activity=crate::os::display_layout::Fullscreen{monitor,game:self.fullscreen_game};
         let env = Env {
             t: self.t,
             clock: "09:41:00".into(),
@@ -123,7 +126,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
-            fullscreen_hidden:self.fullscreen && self.app.settings.hide_fullscreen,
+            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings,Some(monitor),false),
             browser_at_top:self.browser_at_top,
             ..Default::default()
         };

@@ -11,6 +11,7 @@ impl App {
         self.last_t = Some(env.t);
         self.t = env.t;
         self.fullscreen_hidden=env.fullscreen_hidden;
+        if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
         self.agent_tick(&ctx);
         self.weather_tick();
@@ -130,12 +131,12 @@ impl App {
         }else{r};
 
         // ---------- 输入：拖放 ----------
-        let (hovering_files, dropped) = ctx.input(|i| {
+        let (hovering_files, dropped) = if env.fullscreen_hidden { (false, Vec::new()) } else { ctx.input(|i| {
             (
                 self.settings.visible_pages[3] && !i.raw.hovered_files.is_empty(),
                 i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(),
             )
-        });
+        }) };
         if !dropped.is_empty() && self.settings.visible_pages[3] {
             self.on_drop(dropped);
             self.show_page(3);
@@ -159,7 +160,7 @@ impl App {
         let hit = if side {self.side_hit_rect(win,p_prev).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
-        let inside = env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
+        let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         if !can_keep_hover || !self.open && !self.hover_lock {
             self.hover_open_area = None;

@@ -72,13 +72,12 @@ fn small_memory_blocks(descriptor:eframe::wgpu::DeviceDescriptor<'static>)->efra
     eframe::wgpu::DeviceDescriptor{memory_hints:eframe::wgpu::MemoryHints::MemoryUsage,required_limits,..descriptor}
 }
 
-/// 兼容渲染优先用 Direct3D 12（Windows 原生、睡眠唤醒与换屏处理最稳）；
-/// 设备不支持时再退到 Vulkan。两者都不经过显卡的 OpenGL 驱动。
+/// 兼容渲染优先用 Direct3D 12（Windows 原生、睡眠唤醒与换屏处理最稳）。
+/// Direct3D 12 失败后不自动尝试 Vulkan：装了多个虚拟显示适配器的机器上，
+/// vulkan-1.dll 会在枚举时进程级崩溃（0xc0000005），Rust 的错误捕获接不住。
+/// 把错误交回 run_with 的 OpenGL 兜底。
 fn launch_compatible(options:eframe::NativeOptions,launch:&mut impl FnMut(eframe::NativeOptions)->eframe::Result<()>)->eframe::Result<()> {
-    match launch(compatible(options.clone(),eframe::wgpu::Backends::DX12)) {
-        Err(eframe::Error::Wgpu(_))=>launch(compatible(options,eframe::wgpu::Backends::VULKAN)),
-        result=>result,
-    }
+    launch(compatible(options,eframe::wgpu::Backends::DX12))
 }
 
 /// 验收与排障：设置环境变量 `DAOZAI_RENDERER=wgpu` 直接使用兼容图形后端，
@@ -147,15 +146,15 @@ mod tests {
     }
 
     #[test]
-    fn compatible_rendering_prefers_direct3d_12_then_vulkan(){
+    fn compatible_rendering_does_not_auto_retry_vulkan_after_dx12_failure(){
         let mut backends=Vec::new();
         let result=launch_compatible(eframe::NativeOptions::default(),&mut |options|{
             let eframe::egui_wgpu::WgpuSetup::CreateNew(setup)=options.wgpu_options.wgpu_setup else{panic!("应创建兼容图形设备")};
             backends.push(setup.instance_descriptor.backends);
-            if backends.len()==1 {Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSuitableAdapterFound("测试".into())))} else {Ok(())}
+            Err(eframe::Error::Wgpu(eframe::egui_wgpu::WgpuError::NoSuitableAdapterFound("测试".into())))
         });
-        assert!(result.is_ok());
-        assert_eq!(backends,[eframe::wgpu::Backends::DX12,eframe::wgpu::Backends::VULKAN],"先 Direct3D 12，失败再 Vulkan");
+        assert!(result.is_err(),"Direct3D 12 失败应把错误交回 run_with 的 OpenGL 兜底");
+        assert_eq!(backends,[eframe::wgpu::Backends::DX12],"不能再自动尝试 Vulkan");
     }
 
     #[test]
@@ -195,7 +194,7 @@ mod tests {
             if options.renderer==eframe::Renderer::Wgpu {Err(no_adapter())} else {Ok(())}
         });
         assert!(result.is_ok());
-        assert_eq!(renderers,[eframe::Renderer::Wgpu,eframe::Renderer::Wgpu,eframe::Renderer::Glow],"DX12、Vulkan 都没有设备时退回 OpenGL");
+        assert_eq!(renderers,[eframe::Renderer::Wgpu,eframe::Renderer::Glow],"DX12 没有设备时直接退回 OpenGL，不再自动尝试 Vulkan");
     }
 
     #[test]

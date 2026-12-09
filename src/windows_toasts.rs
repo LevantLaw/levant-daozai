@@ -1,5 +1,7 @@
 //! Windows 通知：读取、发送方核对、历史、岛内页面与设置。
 
+#[cfg(windows)]
+mod cadence;
 pub(crate) mod history;
 #[cfg(windows)]
 pub(crate) mod listener;

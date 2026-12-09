@@ -196,6 +196,29 @@ fn oled_shift_waits_for_side_panels_to_finish_closing() {
 }
 
 #[test]
+fn fullscreen_hover_stays_closed_until_the_pointer_reenters() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let mut h=H::new();
+    h.app.settings.hide_fullscreen=false;
+    h.fullscreen=true;
+    let island=Pos2::new(WIN_W/2.0,12.0);
+    h.hover(island,0.8);
+    assert!(h.app.open,"只开游戏防误触时，全屏视频仍可展开岛仔");
+    h.fullscreen_game=true;
+    h.frame(vec![]);
+    assert!(!h.app.open,"进入全屏应立即收起已展开的岛仔");
+    h.hover(island,0.8);
+    h.click(island);
+    assert!(!h.app.open,"鼠标停在隐藏的岛上不能触发展开");
+    h.fullscreen=false;
+    h.hover(island,0.8);
+    assert!(!h.app.open,"切出时不能沿用游戏里的悬停");
+    h.hover(Pos2::new(WIN_W-1.0,PH+30.0),0.1);
+    h.hover(island,0.8);
+    assert!(h.app.open,"重新移入后应能照常展开");
+}
+
+#[test]
 fn hover_expands_with_overshoot_and_leave_collapses() {
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = H::new();

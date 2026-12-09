@@ -1,3 +1,5 @@
+mod cpu_temperature;
+
 use super::{process_power, PowerSource, Process, Reading, Volume, LIST_LEN};
 use ::windows::core::{s, w, PCSTR, PCWSTR, PWSTR};
 use ::windows::Wdk::Graphics::Direct3D::*;
@@ -71,6 +73,7 @@ impl Sampler {
             }
         }
         self.cores = cores;
+        r.cpu_temp = cpu_temperature::read();
         let mut mem = MEMORYSTATUSEX {
             dwLength: size_of::<MEMORYSTATUSEX>() as u32,
             ..Default::default()

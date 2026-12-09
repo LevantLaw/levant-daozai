@@ -1,5 +1,6 @@
 //! 前台窗口、全屏判定与名单应用避让。
 
+use std::time::{Duration, Instant};
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HWND, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -146,39 +147,98 @@ unsafe fn is_shell_surface(hwnd:HWND)->bool {
         .any(|name|class[..len].iter().copied().eq(name.encode_utf16()))
 }
 
-pub fn fullscreen() -> Option<crate::os::display_layout::Bounds> {
-    use std::sync::Mutex;
-    // 上一次判定为全屏的窗口：前台切到它的附属窗口时沿用（见 `keeps_fullscreen`）。
-    static LAST: Mutex<Option<Foreground>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    unsafe {
-        let hwnd = GetForegroundWindow();
-        let now = (!hwnd.0.is_null()).then(|| foreground_info(hwnd));
-        if let Some(info) = now {
-            // 岛仔自己的窗口（设置窗口等）不算全屏，也不沿用。
-            if info.pid == windows::Win32::System::Threading::GetCurrentProcessId() {
-                *last = None;
-                return None;
-            }
-            // 桌面与资源管理器桌面窗口不能当成全屏游戏。
-            if is_shell_surface(hwnd) {
-                *last = None;
-                return None;
-            }
-            if let Some(bounds) = covering_monitor(hwnd) {
-                *last = Some(info);
-                return Some(bounds);
-            }
-        }
-        if let Some(previous) = *last {
-            let bounds = covering_monitor(HWND(previous.hwnd as *mut _));
-            if keeps_fullscreen(previous, bounds.is_some(), now) {
-                return bounds;
-            }
-        }
-        *last = None;
-        None
+// 无边框游戏通常和全屏视频一样铺满显示器，只在窗口或进程有游戏特征时认作游戏。
+fn game_window_hint(class:&str,exe:&str)->Option<bool> {
+    let exe=exe.to_ascii_lowercase();
+    if is_browser_process(&exe) || matches!(exe.as_str(),"vlc.exe"|"mpv.exe"|"potplayermini64.exe"
+        |"powerpnt.exe"|"unrealeditor.exe"|"ue4editor.exe"|"unity.exe") {
+        return Some(false);
     }
+    let game=matches!(class,"UnrealWindow"|"UnityWndClass"|"Valve001")
+        || exe.ends_with("-win64-shipping.exe") || exe.ends_with("-win32-shipping.exe")
+        || matches!(exe.as_str(),"deltaforceclient.exe"|"deltaforce.exe"|"cs2.exe");
+    game.then_some(true)
+}
+
+struct FullscreenWindow {
+    foreground: Foreground,
+    game_hint: Option<bool>,
+    exclusive: Option<(Instant,bool)>,
+}
+
+impl FullscreenWindow {
+    unsafe fn new(hwnd:HWND,foreground:Foreground)->Self {
+        let mut class=[0u16;128];
+        let len=GetClassNameW(hwnd,&mut class).max(0) as usize;
+        let path=process_image_path(foreground.pid);
+        let exe=path.as_deref().and_then(|p|std::path::Path::new(p).file_name())
+            .and_then(|name|name.to_str()).unwrap_or_default();
+        Self{foreground,game_hint:game_window_hint(&String::from_utf16_lossy(&class[..len]),exe),exclusive:None}
+    }
+
+    /// 窗口类名或进程名能直接判断时不再查询系统；否则按 500 ms 缓存读取 D3D 全屏状态。
+    fn is_game(&mut self)->bool {
+        use windows::Win32::UI::Shell::{SHQueryUserNotificationState,QUNS_RUNNING_D3D_FULL_SCREEN};
+        if let Some(game)=self.game_hint {return game;}
+        if let Some((at,game))=self.exclusive {
+            if at.elapsed()<Duration::from_millis(500) {return game;}
+        }
+        let game=unsafe{SHQueryUserNotificationState()}.is_ok_and(|state|state==QUNS_RUNNING_D3D_FULL_SCREEN);
+        self.exclusive=Some((Instant::now(),game));
+        game
+    }
+
+    fn last_game_state(&self)->bool {
+        self.game_hint.or(self.exclusive.map(|(_,game)|game)).unwrap_or(false)
+    }
+}
+
+// 后台负责在窗口原地切换全屏时唤醒界面，前台切换事件可立即刷新同一份采样。
+pub fn fullscreen(foreground_changed:bool)->Option<crate::os::display_layout::Fullscreen> {
+    use std::sync::Mutex;
+    struct Tracker {
+        last: Option<FullscreenWindow>,
+        sample: Option<(Instant,Option<crate::os::display_layout::Fullscreen>)>,
+    }
+    static TRACKER: Mutex<Tracker> = Mutex::new(Tracker{last:None,sample:None});
+    let mut tracker=TRACKER.lock().unwrap_or_else(|e|e.into_inner());
+    if !foreground_changed {
+        if let Some((at,activity))=tracker.sample {
+            if at.elapsed()<Duration::from_millis(90) {return activity;}
+        }
+    }
+    let activity=unsafe{fullscreen_for_window(GetForegroundWindow(),&mut tracker.last)};
+    tracker.sample=Some((Instant::now(),activity));
+    activity
+}
+
+unsafe fn fullscreen_for_window(hwnd:HWND,last:&mut Option<FullscreenWindow>)->Option<crate::os::display_layout::Fullscreen> {
+    use crate::os::display_layout::Fullscreen;
+    let now=(!hwnd.0.is_null()).then(||foreground_info(hwnd));
+    // 岛仔自己的窗口（设置窗口等）不算全屏，也不沿用。
+    if now.is_some_and(|info|info.pid==GetCurrentProcessId() || is_shell_surface(hwnd)) {
+        *last=None;
+        return None;
+    }
+    // 附属窗口取得焦点时，沿用主窗口前台时的游戏判定，包括占满屏幕的浮层。
+    if let Some(previous)=last.as_ref() {
+        let owner=previous.foreground;
+        if now!=Some(owner) {
+            let monitor=covering_monitor(HWND(owner.hwnd as *mut _));
+            if keeps_fullscreen(owner,monitor.is_some(),now) {
+                return monitor.map(|monitor|Fullscreen{monitor,game:previous.last_game_state()});
+            }
+        }
+    }
+    if let Some(info)=now {
+        if let Some(monitor)=covering_monitor(hwnd) {
+            if last.as_ref().is_some_and(|w|w.foreground!=info) {*last=None;}
+            let window=last.get_or_insert_with(||FullscreenWindow::new(hwnd,info));
+            return Some(Fullscreen{monitor,game:window.is_game()});
+        }
+    }
+    *last=None;
+    None
 }
 
 #[cfg(test)]
@@ -186,6 +246,49 @@ mod fullscreen_follow_tests {
     use super::*;
 
     const MAX: Foreground = Foreground { hwnd: 100, pid: 7, root_owner: 100, app_window: true };
+
+    #[test]
+    fn fullscreen_game_hints_distinguish_borderless_games_from_video_and_editors() {
+        assert_eq!(game_window_hint("UnrealWindow", ""), Some(true));
+        assert_eq!(game_window_hint("UnityWndClass", "Example.exe"), Some(true));
+        assert_eq!(game_window_hint("CustomWindow", "DeltaForceClient-Win64-Shipping.exe"), Some(true));
+        assert_eq!(game_window_hint("UnrealWindow", "UnrealEditor.exe"), Some(false));
+        assert_eq!(game_window_hint("Chrome_WidgetWin_1", "msedge.exe"), Some(false));
+        assert_eq!(game_window_hint("QtWindow", "vlc.exe"), Some(false));
+        assert_eq!(game_window_hint("CustomWindow", "Viewer.exe"), None);
+    }
+
+    #[test]
+    fn game_fullscreen_is_detected_and_cleared_when_the_window_disappears() {
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        unsafe extern "system" fn proc(h:HWND,m:u32,w:windows::Win32::Foundation::WPARAM,l:windows::Win32::Foundation::LPARAM)->windows::Win32::Foundation::LRESULT {
+            DefWindowProcW(h,m,w,l)
+        }
+        unsafe {
+            let class=windows::core::w!("UnrealWindow");
+            let instance=GetModuleHandleW(None).unwrap().into();
+            let wc=WNDCLASSW{lpfnWndProc:Some(proc),hInstance:instance,lpszClassName:class,..Default::default()};
+            let _=RegisterClassW(&wc);
+            let hwnd=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,class,windows::core::w!(""),
+                WS_POPUP|WS_VISIBLE,0,0,320,240,None,None,instance,None).unwrap();
+            let mut info=MONITORINFO{cbSize:std::mem::size_of::<MONITORINFO>() as u32,..Default::default()};
+            assert!(GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&mut info).as_bool());
+            let r=info.rcMonitor;
+            SetWindowPos(hwnd,HWND_BOTTOM,r.left,r.top,r.right-r.left,r.bottom-r.top,
+                SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_FRAMECHANGED).unwrap();
+            assert!(covering_monitor(hwnd).is_some());
+            let foreground=Foreground{hwnd:hwnd.0 as isize,pid:0,root_owner:hwnd.0 as isize,app_window:true};
+            let mut window=FullscreenWindow::new(hwnd,foreground);
+            assert_eq!(window.game_hint,Some(true),"UnrealWindow 全屏应按游戏处理");
+            assert!(window.is_game());
+            DestroyWindow(hwnd).unwrap();
+            // 桌面窗口取得前台时清除上一次的全屏记录。
+            let mut last=Some(window);
+            assert_eq!(fullscreen_for_window(GetShellWindow(),&mut last),None);
+            assert!(last.is_none());
+            let _=UnregisterClassW(class,instance);
+        }
+    }
 
     #[test]
     fn maximized_browser_and_borderless_fullscreen_at_the_same_bounds_are_distinct() {

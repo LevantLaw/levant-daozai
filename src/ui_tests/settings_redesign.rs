@@ -187,7 +187,7 @@ fn body_page_has_appearance_residents_and_feature_pages(){
         assert!(!body.iter().any(|text|text==label),"岛体页不应显示行为项「{label}」");
     }
     let behavior=settings_text(crate::island::extras::SETTINGS_TAB_BEHAVIOR);
-    for label in ["岛体组件","横幅提醒","系统提醒","展开与收起","顶部任务栏","显示方式","下移","岛仔在上","避让","动画速度","展开后停留","提醒总开关","横幅停留","全屏时隐藏","窗口最大化避让","常用浏览器","＋ 添加应用"] {
+    for label in ["岛体组件","横幅提醒","系统提醒","展开与收起","顶部任务栏","显示方式","下移","岛仔在上","避让","动画速度","展开后停留","提醒总开关","横幅停留","全屏时隐藏","游戏全屏防误触","窗口最大化避让","常用浏览器","＋ 添加应用"] {
         assert!(behavior.iter().any(|text|text==label),"行为页缺少「{label}」");
     }
     for label in ["通知","提醒方式"] {

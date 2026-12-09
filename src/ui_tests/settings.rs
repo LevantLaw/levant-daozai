@@ -2,6 +2,26 @@
 use super::*;
 
 #[test]
+fn fullscreen_preferences_round_trip_independently() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let _h=H::new();
+    let path=crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for hide in [false,true] {
+        std::fs::write(&path,format!("hide_fullscreen={}\n",hide as u8)).unwrap();
+        let mut settings=crate::model::Settings::load();
+        assert_eq!(settings.hide_fullscreen,hide);
+        assert!(settings.fullscreen_game_guard);
+        for guard in [false,true] {
+            settings.fullscreen_game_guard=guard;
+            settings.save();
+            let saved=crate::model::Settings::load();
+            assert_eq!((saved.hide_fullscreen,saved.fullscreen_game_guard),(hide,guard));
+        }
+    }
+}
+
+#[test]
 fn focus_durations_support_direct_input_and_keep_the_current_timer(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.open_settings_category(2);h.hover(H::local(200.0,60.0),1.0);
@@ -555,7 +575,7 @@ fn general_settings_controls_fit_when_resizing_to_minimum_width() {
             *capture.lock().unwrap()=Some(ctx.run(input,|ctx|(viewport.viewport_ui_cb)(ctx)));
         });
         // 皮肤、大小与位置在「岛体」，展开时长与避让在「行为」。
-        for (tab,labels) in [(crate::island::extras::SETTINGS_TAB_BODY,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认","恢复居中"]),(crate::island::extras::SETTINGS_TAB_BEHAVIOR,vec!["慢","标准","快","展开后停留","显示方式","下移","岛仔在上","窗口最大化避让"])] {
+        for (tab,labels) in [(crate::island::extras::SETTINGS_TAB_BODY,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认","恢复居中"]),(crate::island::extras::SETTINGS_TAB_BEHAVIOR,vec!["慢","标准","快","展开后停留","显示方式","下移","岛仔在上","全屏时隐藏","游戏全屏防误触","窗口最大化避让"])] {
         h.app.settings_tab=tab;
         for _ in 0..3 {let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
         let frame=output.lock().unwrap().take().unwrap();

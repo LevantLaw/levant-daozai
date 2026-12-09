@@ -34,7 +34,8 @@ impl Picker {
             ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,name.chars().next().unwrap_or('▦'),crate::visuals::theme::font(17.0,crate::visuals::theme::W::Semibold),ui.visuals().text_color());
         }
     }
-    /// 渲染「避让」卡片：全屏时隐藏、截图排除，以及带总开关的窗口最大化避让折叠区。
+    /// 渲染「避让」卡片：全屏时隐藏、截图排除，以及窗口最大化避让折叠区
+    /// （常用浏览器、游戏全屏防误触与自定义应用）。
     /// 返回截图排除的新请求，由外壳应用后回写设置。
     pub(crate) fn section(&mut self,ui:&mut egui::Ui,settings:&mut Settings,error:Option<&str>)->Option<bool> {
         setting_row(ui,"全屏时隐藏","窗口盖住整块屏幕时整岛隐藏，期间不弹提醒、不抢焦点",&mut settings.hide_fullscreen);
@@ -60,13 +61,18 @@ impl Picker {
                 used
             },
             |ui,on|{
-                ui.add_enabled_ui(on,|ui|{
-                    ui.horizontal(|ui|{
-                        ui.add_space(12.0);
-                        ui.vertical(|ui|{
-                            ui.set_width(ui.available_width());
-                            setting_row_nested(ui,"常用浏览器","浏览器最大化时避让",&mut settings.avoid_browsers);
-                            ui.separator();
+                ui.horizontal(|ui|{
+                    ui.add_space(12.0);
+                    ui.vertical(|ui|{
+                        ui.set_width(ui.available_width());
+                        ui.add_enabled_ui(on,|ui|{
+                            setting_row_nested(ui,"常用浏览器","",&mut settings.avoid_browsers);
+                        });
+                        ui.separator();
+                        // 游戏全屏与窗口最大化是两种触发条件，不受上面的总开关影响。
+                        setting_row_nested(ui,"游戏全屏防误触","",&mut settings.fullscreen_game_guard);
+                        ui.separator();
+                        ui.add_enabled_ui(on,|ui|{
                             self.custom_apps(ui,&mut settings.avoid_apps);
                         });
                     });

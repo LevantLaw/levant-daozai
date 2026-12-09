@@ -42,7 +42,7 @@ pub struct Env {
     pub idle_seconds: Option<f64>,
     /// 当前会话是否处于锁屏（Win + L、自动锁屏、唤醒后的登录界面）。
     pub screen_locked: bool,
-    /// 因「全屏时隐藏」而隐藏岛体，沿用外壳对设置和所在屏幕的判断。
+    /// 所在屏幕已触发全屏隐藏或游戏防误触。
     pub fullscreen_hidden: bool,
     /// 名单应用最大化后是否盖住岛；岛仔自身窗口或暂不可读时为 None。
     pub browser_at_top: Option<bool>,
@@ -873,9 +873,9 @@ impl App {
         let e = self.page_e();
         let in_tx = e < 0.55 && self.page_from != self.page;
         if in_tx {
-            // 旧页：原地向反方向轻移并快速淡出；新页：弹簧滑入 + 稍晚淡入
-            let old_a = 1.0 - smoothstep(0.0, 0.16, e);
-            let new_a = smoothstep(0.03, 0.28, e);
+            // 旧页：原地向反方向轻移并淡出；新页：弹簧滑入，透明度与旧页互补，避免正文同时变暗
+            let old_a = 1.0 - smoothstep(0.0, 0.20, e);
+            let new_a = 1.0 - old_a;
             let old_dx = -self.page_dir * 18.0 * anim::ease_out_cubic(e / 0.3);
             if old_a > 0.0 {
                 let oc = c.faded(old_a).ghost();
