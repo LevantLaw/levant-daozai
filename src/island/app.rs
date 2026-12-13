@@ -709,6 +709,34 @@ impl App {
                 paint::clock(&c,center-w/2.0,21.0,&clock,size::PILL_CLOCK);
             }
         }
+        // 中轴线两侧按住拖动岛体：收起态直接拿起，不必等悬停展开；右侧避开勿扰与设置。
+        if self.position_drag.is_none() && !self.is_editing() && !self.drag_hot {
+            if let Some(screen)=env.screen {
+                let width=280.0;
+                let left=local_cx-width/2.0;
+                // Windows 没有「抓手」光标，Grab 会变成四向箭头；保持普通箭头，改用岛体内的把手提示。
+                let response=status.hit_drag(left,2.0,width,26.0,"island-position").on_hover_text("按住拖动位置");
+                let (_,press)=status.hover_t(&response);
+                // 停留才显现：划过（< 0.3 s）什么都不出现；先露出把手，再慢慢浮起底色；按下立即到位，移开快速淡出。
+                let dwell=(if response.hovered() {self.t-*self.grip_hover_since.get_or_insert(self.t)}else{self.grip_hover_since=None;0.0}) as f32;
+                if response.hovered() && dwell<1.2 {status.ui.ctx().request_repaint();}
+                let ctx=status.ui.ctx();
+                let grip_in=ctx.animate_value_with_time(response.id.with("grip"),smoothstep(0.30,0.65,dwell),0.12);
+                let fill_in=ctx.animate_value_with_time(response.id.with("grip-fill"),smoothstep(0.50,1.00,dwell),0.12);
+                let (grip_in,fill_in)=(grip_in.max(press),fill_in.max(press));
+                if grip_in>0.003 {
+                    if fill_in>0.003 {status.fill(left,2.0,width,26.0,13.0,Color32::from_white_alpha((fill_in*7.0+press*12.0) as u8));}
+                    let grip=lerp(14.0,22.0,press)*lerp(0.5,1.0,grip_in);
+                    status.fill(local_cx-grip/2.0,24.5,grip,2.6,1.3,Color32::from_white_alpha((grip_in*60.0+press*60.0) as u8));
+                }
+                // 开始移动立即拿起；原地按住片刻也会拿起，但按在常驻组件上时留给组件自己响应。
+                let held=response.hovered() && response.is_pointer_button_down_on() && status.ui.input(|i|i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|at|i.time-at>=LIFT_HOLD));
+                if response.is_pointer_button_down_on() {status.ui.ctx().request_repaint();}
+                if response.drag_started_by(egui::PointerButton::Primary) || held {
+                    if let Some(start)=status.ui.input(|i|i.pointer.press_origin()) {self.start_position_drag(start,screen);}
+                }
+            }
+        }
         if let Some(x)=layout.x[bar::MUSIC] {
             let x=row_cx+x;
             paint::playback_bars_box(base,x,15.0,self.t,self.media.playing,theme::WHITE,bar::GLYPH,bar::MUSIC_H);
@@ -829,35 +857,6 @@ impl App {
     // 面板主体：页标题 + 页面（带切页过渡）+ 翻页箭头 + 页码豆
     // ---------------------------------------------------------------
     pub(crate) fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) -> bool {
-        if self.open && self.reveal>0.95 && self.progress()>0.98 && !self.is_editing() && !self.drag_hot {
-            if let Some(screen)=env.screen {
-                // 中间的标题区不占用左侧新增、刷新和右侧设置按钮。
-                let (left,right)=(150.0,270.0);
-                // Windows 没有「抓手」光标，Grab 会变成四向箭头；保持普通箭头，改用岛体内的把手提示。
-                let response=c.hit_drag(left,4.0+PAGE_RAISE,right-left,26.0,"island-position").on_hover_text("按住拖动位置");
-                let (_,press)=c.hover_t(&response);
-                // 停留才显现：划过（< 0.3 s）什么都不出现；先露出把手，再慢慢浮起底色；按下立即到位，移开快速淡出。
-                let dwell=(if response.hovered() {self.t-*self.grip_hover_since.get_or_insert(self.t)}else{self.grip_hover_since=None;0.0}) as f32;
-                if response.hovered() && dwell<1.2 {c.ui.ctx().request_repaint();}
-                let ctx=c.ui.ctx();
-                let grip_in=ctx.animate_value_with_time(response.id.with("grip"),smoothstep(0.30,0.65,dwell),0.12);
-                let fill_in=ctx.animate_value_with_time(response.id.with("grip-fill"),smoothstep(0.50,1.00,dwell),0.12);
-                let (grip_in,fill_in)=(grip_in.max(press),fill_in.max(press));
-                if grip_in>0.003 {
-                    let pad=6.0;
-                    let (x,w)=(left-pad,right-left+pad*2.0);
-                    if fill_in>0.003 {c.fill(x,5.0+PAGE_RAISE,w,26.0,13.0,Color32::from_white_alpha((fill_in*7.0+press*12.0) as u8));}
-                    let grip=lerp(14.0,22.0,press)*lerp(0.5,1.0,grip_in);
-                    c.fill(x+w/2.0-grip/2.0,7.5+PAGE_RAISE,grip,2.6,1.3,Color32::from_white_alpha((grip_in*60.0+press*60.0) as u8));
-                }
-                // 开始移动立即拿起；原地按住片刻也会拿起，先给反馈再移动。
-                let held=response.is_pointer_button_down_on() && c.ui.input(|i|i.pointer.primary_down() && i.pointer.press_start_time().is_some_and(|at|i.time-at>=LIFT_HOLD));
-                if response.is_pointer_button_down_on() {c.ui.ctx().request_repaint();}
-                if response.drag_started_by(egui::PointerButton::Primary) || held {
-                    if let Some(start)=c.ui.input(|i|i.pointer.press_origin()) {self.start_position_drag(start,screen);}
-                }
-            }
-        }
         if self.subpage==Some(self.page) {
             c.text(15.0,25.0,"‹",19.0,W::Bold,theme::WHITE,H::Left);
             // 健康提醒设置沿用主页的标题 + 喝水/久坐切换，切到哪边就设置哪边。
@@ -919,6 +918,11 @@ impl App {
             },
             _ => ("岛仔", "设置", theme::WHITE),
         };
+        // 查看某个预报日时，后缀换成那天的名称。
+        let suffix = if page == 8 && !self.weather.solar_open {
+            self.weather.snapshot.as_ref().and_then(|snapshot| self.weather.open_day(snapshot)).map(|day| format!(" · {}", day.label))
+        } else { None };
+        let b = suffix.as_deref().unwrap_or(b);
         let wa = c.text(15.0, base, a, size::TITLE, W::Bold, theme::WHITE, H::Left);
         if !b.is_empty() {
             c.text(15.0 + wa + 1.5, base, b, size::TITLE, W::Bold, col, H::Left);

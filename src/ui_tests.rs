@@ -244,9 +244,8 @@ fn island_drag_header(h:&mut H,bounds:crate::os::display_layout::Bounds,ppp:f32)
     h.app.show_page(1);
     let mut screen=Rect::NOTHING;
     for _ in 0..90{screen=island_drag_frame(h,bounds,ppp,None,None);}
-    let (width,height)=if h.app.side(){(crate::island::layout::dock::SIDE_W,crate::island::layout::dock::SIDE_H)}else{(WIN_W,WIN_H)};
-    let win=Rect::from_min_size(Pos2::ZERO,Vec2::new(width,height));
-    h.app.content_origin(win)+Vec2::new(210.0,15.0)-screen.min.to_vec2()
+    let rect=h.ctx.read_response(egui::Id::new(("card-drag",true,"island-position"))).expect("展开后状态行中轴线应提供拖动入口").rect;
+    rect.center()-screen.min.to_vec2()
 }
 
 /// 展开态状态行最右侧的设置按钮；位置随组件宽度变化，按响应取中心。

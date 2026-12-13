@@ -307,6 +307,43 @@ fn island_position_drag_ignores_jitter_and_preserves_header_buttons(){
 }
 
 #[test]
+#[ignore="按需导出展开态时钟区的拖动把手与拿起反馈"]
+fn island_position_drag_handle_preview(){
+    use crate::os::display_layout;
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_DRAG_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
+    let bounds=display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+    let ppp=2.0f32;let (width,height)=(WIN_W,WIN_H);
+    let mut h=H::new();h.app.settings.pet=false;h.app.show_page(1);
+    let offset=h.app.placement_offset();
+    let (x,y)=display_layout::horizontal_origin(bounds,crate::model::Dock::Top,ppp,offset).unwrap();
+    let screen=Rect::from_min_max(Pos2::new((bounds.left-x) as f32/ppp,(bounds.top-y) as f32/ppp),Pos2::new((bounds.right-x) as f32/ppp,(bounds.bottom-y) as f32/ppp));
+    let mut raster=crate::preview_raster::Raster::new((crate::island::CANVAS_W*ppp)as usize,(height*ppp)as usize);
+    let mut cursor=None;
+    for frame in 0..240 {
+        h.t+=1.0/60.0;
+        let mut events=cursor.map(|p|vec![egui::Event::PointerMoved(p)]).unwrap_or_default();
+        if frame==200 {events.push(egui::Event::PointerButton{pos:cursor.unwrap(),button:egui::PointerButton::Primary,pressed:true,modifiers:Default::default()});}
+        let env=Env{t:h.t,clock:"09:41:00".into(),today:"2026-10-28".into(),date:"10月28日 周三".into(),cursor,screen:Some(screen),bt_ready:true,..Default::default()};
+        let raw=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(crate::island::CANVAS_W,height))),time:Some(h.t),events,focused:true,
+            viewports:std::iter::once((egui::ViewportId::ROOT,egui::ViewportInfo{native_pixels_per_point:Some(ppp),..Default::default()})).collect(),..Default::default()};
+        let output=h.ctx.run(raw,|ctx|{egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx,|ui|{
+            h.app.frame(ui,Rect::from_min_size(ui.max_rect().min,Vec2::new(width,height)),&env);
+        });});
+        raster.update_textures(&output.textures_delta);
+        if frame==89 {cursor=h.ctx.read_response(egui::Id::new(("card-drag",true,"island-position"))).expect("展开后时钟区应提供拖动入口").rect.center().into();}
+        if frame==199 || frame==239 {
+            raster.buf.fill([0.20,0.24,0.32,1.0]);raster.draw(&h.ctx.tessellate(output.shapes,output.pixels_per_point),output.pixels_per_point);
+            let mut rgba=Vec::new();raster.to_rgba8(&mut rgba);
+            let image=image::RgbaImage::from_raw((crate::island::CANVAS_W*ppp)as u32,(height*ppp)as u32,rgba).unwrap();
+            let name=if frame==199{"drag-handle-hover"}else{"drag-handle-pressed"};
+            image::imageops::crop_imm(&image,200,0,880,(h.app.expanded_height()*ppp+24.0)as u32).to_image().save(dest.join(format!("{name}.png"))).unwrap();
+        }
+        raster.free_textures(&output.textures_delta);
+    }
+}
+
+#[test]
 fn browser_minimal_preserves_preferences_and_restores_after_leaving_the_browser(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.settings.pet=true;h.browser_at_top=Some(true);
@@ -677,4 +714,24 @@ fn six_minutes_without_interaction_do_not_restart_static_animation_or_grow_textu
         assert!(!h.animating,"空闲到第 {second} 秒不应重新进入连续动画");
         assert_eq!(h.ctx.tex_manager().read().num_allocated(),textures,"空闲纹理数不能持续增长");
     }
+}
+
+#[test]
+fn drag_band_picks_up_collapsed_island_without_expanding() {
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    let bounds=crate::os::display_layout::Bounds{left:0,top:0,right:1920,bottom:1080};
+    let mut h=H::new();
+    h.app.show_page(1);
+    for _ in 0..90 {island_drag_frame(&mut h,bounds,1.0,None,None);}
+    // 收起后回到常驻形态。
+    h.app.forced_open_until=0.0;
+    for _ in 0..90 {island_drag_frame(&mut h,bounds,1.0,Some(Pos2::new(100.0,500.0)),None);}
+    assert!(!h.app.open,"光标离开后应收起");
+    // 收起胶囊上直接按下拖动，不等悬停展开。
+    let center=Pos2::new(960.0,15.0);
+    island_drag_frame(&mut h,bounds,1.0,Some(center),Some(true));
+    assert!(!h.app.open,"按下时应仍是收起态");
+    for step in 1..=8 {island_drag_frame(&mut h,bounds,1.0,Some(center+Vec2::new(step as f32*10.0,0.0)),None);}
+    assert!(h.app.dragging_position(),"收起态在中轴线按住拖动应直接拿起岛体");
+    assert!(!h.app.open,"拿起后不应展开");
 }

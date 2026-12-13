@@ -270,7 +270,7 @@ mod tests {
     fn maps_units_codes_timezone_solar_probability_and_credits_without_inventing_missing_times(){
         let mut s=parse_current(&current(),&location(),chrono::Utc::now().timestamp()).unwrap();assert_eq!(s.humidity,Some(68));assert_eq!(s.wind,Some(16.2));assert_eq!(s.feels,Some(20.0));assert_eq!(s.code,61);assert_eq!(s.description(),"小雨");assert_eq!(s.attributions.len(),1);
         let(days,sun)=parse_daily(&daily(),&location()).unwrap();assert_eq!(days[0].rain,80);let sun=sun.unwrap();assert_eq!(sun.clock(sun.sunrise),"06:10");assert_eq!(sun.timezone,"Asia/Shanghai");
-        let hours=parse_hourly(&hourly(),&location()).unwrap();assert_eq!(hours[0].label,"12:00");assert_eq!(hours[0].humidity,Some(55));assert_eq!(hours[0].wind,Some(10.8));assert_eq!(hours[0].rain,Some(40));assert_eq!(hours[0].precip,Some(0.6));
+        let hours=parse_hourly(&hourly(),&location()).unwrap();assert_eq!(hours[0].label,"12:00");assert_eq!(hours[0].date,chrono::Utc::now().with_timezone(&chrono_tz::Asia::Shanghai).date_naive().to_string());assert_eq!(hours[0].temperature,Some(20.0));assert_eq!(hours[0].humidity,Some(55));assert_eq!(hours[0].wind,Some(10.8));assert_eq!(hours[0].rain,Some(40));assert_eq!(hours[0].precip,Some(0.6));
         let mut no_sun=daily();no_sun["days"][0]["astro"]=json!({});assert!(parse_daily(&no_sun,&location()).unwrap().1.is_none());
         let mut invalid=current();invalid["temperature"]["unit"]=json!("unknown");assert!(parse_current(&invalid,&location(),1).is_err());s.at=123;assert_eq!(s.at,123);
     }
@@ -363,10 +363,13 @@ fn parse_hourly(v:&Value,l:&Location)->Result<Vec<Hour>,Error>{
     let mut hours=Vec::new();
     for hour in v["hours"].as_array().ok_or(Error::Response)? {
         let at=timestamp(&hour["forecastTime"]).ok_or(Error::Response)?;
-        let label=chrono::DateTime::from_timestamp(at,0).ok_or(Error::Response)?.with_timezone(&zone).format("%H:%M").to_string();
+        let local=chrono::DateTime::from_timestamp(at,0).ok_or(Error::Response)?.with_timezone(&zone);
         let wind=&hour["wind"]["speed"];
         hours.push(Hour{
-            at,label,
+            at,
+            date:local.format("%Y-%m-%d").to_string(),
+            label:local.format("%H:%M").to_string(),
+            temperature:temperature(&hour["temperature"]),
             humidity:hour["humidity"].as_f64().filter(|n|(0.0..=1.0).contains(n)).map(|n|(n*100.0).round()as u32),
             wind:wind["value"].as_f64().and_then(|n|match wind["unit"].as_str()?{"m/s"=>Some((n*3.6)as f32),"km/h"=>Some(n as f32),_=>None}),
             rain:hour["precipitation"]["probability"].as_f64().filter(|n|(0.0..=1.0).contains(n)).map(|n|(n*100.0).round()as u32),

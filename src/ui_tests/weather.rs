@@ -2,19 +2,30 @@
 use super::*;
 
 #[test]
-fn weather_content_tap_switches_both_ways_with_a_short_transition(){
+fn weather_today_detail_transitions_and_returns_via_the_back_button(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for (x,y) in [(100.0,75.0),(100.0,140.0),(314.0,178.0)] {
-        let mut h=H::new();h.app.settings.pet=false;
-        h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,sunrise:Some("06:52".into()),sunset:Some("17:21".into()),..Default::default()});
-        h.app.show_page(8);let p=H::local(x,y);h.hover(p,1.0);h.click(p);
-        assert!(h.app.weather.solar_open,"天气内容区 ({x},{y}) 应可以轻点切换");
-        h.hover(p,0.05);
-        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains("返回天气")&&t.fallback_color.a()>0&&t.fallback_color.a()<255)),"切换时应有短暂淡入动效");
-        h.hover(p,0.3);h.click(p);assert!(!h.app.weather.solar_open,"日照内容区也可以轻点返回");
-        h.hover(p,0.3);
-        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="19°"&&t.fallback_color.a()==255)),"动效完成后应恢复清晰的天气概览");
+    use chrono::TimeZone;
+    let start=chrono_tz::Asia::Shanghai.with_ymd_and_hms(2026,10,28,9,0,0).single().unwrap().with_timezone(&chrono::Local).timestamp();
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,label:format!("{:02}:00",(9+i)%24),temperature:Some(15.0+(i as f32*0.4).sin()*4.0),..Default::default()}).collect();
+    let mut h=H::new();h.app.settings.pet=false;
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,feels:Some(18.0),high:Some(23.0),low:Some(15.0),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),hours,..Default::default()});
+    h.app.show_page(8);let p=H::local(100.0,75.0);h.hover(p,1.0);h.click(p);
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Temp),"点左上当天实况应进入今日温度详情");
+    assert!(!h.app.weather.solar_open,"点当天实况不再进入日出日落");
+    h.hover(p,0.05);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains("返回天气")&&t.fallback_color.a()>0&&t.fallback_color.a()<255)),"切换时应有短暂淡入动效");
+    h.hover(p,0.3);
+    for phrase in ["今日","温度","19°","未来 24 小时","体感 18°"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"今日详情缺少：{phrase}");
     }
+    // 详情正文的点击不再自动退回概览。
+    h.click(H::local(220.0,140.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Temp),"点详情正文不应退出详情");
+    // 「返回天气」是唯一的返回入口。
+    h.click(H::local(80.0,44.0));
+    assert!(!h.app.weather.detail_open());
+    h.hover(H::local(80.0,44.0),0.3);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="19°"&&t.fallback_color.a()==255)),"返回后应恢复清晰的天气概览");
 }
 
 #[test]
@@ -59,11 +70,12 @@ fn weather_week_keeps_each_forecast_date_visible(){
 }
 
 #[test]
-fn weather_today_opens_solar_details_and_returns_to_forecast(){
+fn weather_sun_entry_opens_solar_details_and_returns_to_forecast(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,sunrise:Some("06:52".into()),sunset:Some("17:21".into()),sun_times:None,..Default::default()});
-    h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);h.click(H::local(100.0,75.0));h.hover(H::local(100.0,75.0),0.3);
-    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains("返回天气"))),"点击当天区域后应进入日出日落视图");
+    h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);h.click(H::local(330.0,94.0));h.hover(H::local(330.0,94.0),0.3);
+    assert!(h.app.weather.solar_open,"点日照入口卡应进入日出日落视图");
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains("返回天气"))),"进入日照视图后应显示返回按钮");
     for phrase in ["日出","日落","06:52","17:21","日照进度待更新"] {
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"旧缓存日照视图缺少 {phrase}");
     }
@@ -79,10 +91,10 @@ fn weather_metric_tiles_open_hourly_details_with_switchable_tabs(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     use chrono::TimeZone;
     let start=chrono_tz::Asia::Shanghai.with_ymd_and_hms(2026,10,28,9,0,0).single().unwrap().with_timezone(&chrono::Local).timestamp();
-    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,label:format!("{:02}:00",(9+i)%24),
-        humidity:Some(50+i as u32),wind:Some(8.0+i as f32),rain:Some(10+i as u32*3),precip:Some(0.2)}).collect();
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,date:"2026-10-28".into(),label:format!("{:02}:00",(9+i)%24),
+        temperature:Some(18.0+(i as f32*0.3).sin()*3.0),humidity:Some(50+i as u32),wind:Some(8.0+i as f32),rain:Some(10+i as u32*3),precip:Some(0.2)}).collect();
     let mut h=H::new();h.app.settings.pet=false;
-    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,humidity:Some(58),wind:Some(13.9),
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,feels:Some(18.0),humidity:Some(58),wind:Some(13.9),
         days:vec![crate::weather::Day{label:"今天".into(),rain:60,..Default::default()}],hours,..Default::default()});
     h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);
     // 点风速小卡进入逐小时详情，而不是整页切到日照。
@@ -98,26 +110,73 @@ fn weather_metric_tiles_open_hourly_details_with_switchable_tabs(){
     }
     h.hover(H::local(220.0,120.0),0.3);
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="12:00  11 km/h")),"悬停曲线应提示数据点的时间与数值");
-    // 顶部页签在日照与三项指标之间切换。
-    h.click(H::local(204.0,45.0));
+    // 顶部页签在今日、日照与三项指标之间切换。
+    h.click(H::local(223.0,45.0));
     assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Humidity));
-    h.hover(H::local(204.0,45.0),0.5);
+    h.hover(H::local(223.0,45.0),0.5);
     for phrase in ["湿度","58%","最高 73% · 最低 50%"] {
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"湿度详情缺少：{phrase}");
     }
-    h.click(H::local(294.0,45.0));
+    h.click(H::local(297.0,45.0));
     assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Rain));
-    h.hover(H::local(294.0,45.0),0.5);
+    h.hover(H::local(297.0,45.0),0.5);
     for phrase in ["降水","10%","预计 4.8 mm"] {
         assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"降水详情缺少：{phrase}");
     }
     h.hover(H::local(220.0,120.0),0.3);
     assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="12:00  19%")),"悬停降水柱应提示概率");
-    h.click(H::local(150.0,45.0));
+    h.click(H::local(131.0,45.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Temp));
+    h.hover(H::local(131.0,45.0),0.5);
+    for phrase in ["今日","温度","19°","体感 18°"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"今日详情缺少：{phrase}");
+    }
+    h.click(H::local(177.0,45.0));
     assert!(h.app.weather.solar_open);assert!(h.app.weather.metric_open.is_none(),"切回日照后应清空指标视图");
     // 「返回天气」回到概览。
     h.click(H::local(80.0,44.0));
     assert!(!h.app.weather.detail_open());
+}
+
+#[test]
+fn weather_forecast_day_opens_its_own_detail_only_when_hours_exist(){
+    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
+    use chrono::TimeZone;
+    let base=chrono::Local::now().date_naive();
+    let date=|offset:i64|(base+chrono::Duration::days(offset)).format("%Y-%m-%d").to_string();
+    let (today,tomorrow,third)=(date(0),date(1),date(2));
+    let start=chrono::Local.from_local_datetime(&base.and_hms_opt(0,0,0).unwrap()).earliest().unwrap().timestamp();
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,date:tomorrow.clone(),label:format!("{:02}:00",i),temperature:Some(10.0+i as f32),..Default::default()}).collect();
+    let mut h=H::new();h.app.settings.pet=false;
+    h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,feels:Some(18.0),
+        days:vec![
+            crate::weather::Day{label:"今天".into(),date:today,high:23.0,low:15.0,..Default::default()},
+            crate::weather::Day{label:"明天".into(),date:tomorrow.clone(),high:20.0,low:12.0,..Default::default()},
+            crate::weather::Day{label:"后天".into(),date:third,high:18.0,low:10.0,..Default::default()},
+        ],hours,..Default::default()});
+    h.app.show_page(8);h.hover(H::local(250.0,65.0),1.0);
+    let span=371.0/crate::weather::FORECAST_DAYS as f32;
+    let column=|index:usize|H::local(24.0+span*(index as f32+0.5),150.0);
+    // 没有逐小时数据的日期不响应。
+    h.click(column(2));
+    assert!(!h.app.weather.detail_open(),"没有逐小时数据的日期不应打开详情");
+    // 有逐小时数据的日期进入当天详情。
+    h.click(column(1));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Temp));
+    assert_eq!(h.app.weather.day_open.as_deref(),Some(tomorrow.as_str()));
+    h.hover(column(1),0.3);
+    for phrase in ["温度","20°","明天 · 逐小时","最低 12°","00:00"] {
+        assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text().contains(phrase))),"当天详情缺少：{phrase}");
+    }
+    assert!(!h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t)if t.galley.text()=="日出日落")),"非今天的详情不显示日照页签");
+    // 页签切换仍留在同一天。
+    h.click(H::local(168.0,45.0));
+    assert_eq!(h.app.weather.metric_open,Some(crate::weather::Metric::Humidity));
+    assert_eq!(h.app.weather.day_open.as_deref(),Some(tomorrow.as_str()),"切换页签不应离开当天");
+    // 「返回天气」回到概览。
+    h.click(H::local(80.0,44.0));
+    assert!(!h.app.weather.detail_open());
+    assert!(h.app.weather.day_open.is_none());
 }
 
 #[test]
@@ -664,15 +723,17 @@ fn weather_metric_preview(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_WEATHER_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
     let start=chrono_tz::Asia::Shanghai.with_ymd_and_hms(2026,11,11,14,0,0).single().unwrap().timestamp();
-    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,label:format!("{:02}:00",(14+i)%24),
+    let hours:Vec<_>=(0..24).map(|i|crate::weather::Hour{at:start+i*3600,date:"2026-11-11".into(),label:format!("{:02}:00",(14+i)%24),
+        temperature:Some(16.0+(i as f32*0.35).sin()*5.0),
         humidity:Some(52+(i as u32*7)%38),wind:Some(6.0+((i as f32)*0.9).sin().abs()*14.0),
         rain:Some((10+i as u32*4)%80),precip:Some(if i%3==0{0.4}else{0.0})}).collect();
-    for (name,metric,skin) in [("weather-detail-humidity",crate::weather::Metric::Humidity,crate::model::Skin::ALL[0]),
+    for (name,metric,skin) in [("weather-detail-today",crate::weather::Metric::Temp,crate::model::Skin::ALL[0]),
+        ("weather-detail-humidity",crate::weather::Metric::Humidity,crate::model::Skin::ALL[0]),
         ("weather-detail-wind",crate::weather::Metric::Wind,crate::model::Skin::ALL[0]),
         ("weather-detail-rain",crate::weather::Metric::Rain,crate::model::Skin::ALL[0]),
         ("weather-detail-rain-cream",crate::weather::Metric::Rain,crate::model::Skin::Cream)] {
         let mut h=H::new();h.app.settings.pet=false;h.app.settings.skin=skin;
-        h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,humidity:Some(58),wind:Some(12.4),
+        h.app.weather.snapshot=Some(crate::weather::Snapshot{place:"杭州".into(),temp:19.0,feels:Some(17.0),humidity:Some(58),wind:Some(12.4),
             high:Some(23.0),low:Some(15.0),sunrise:Some("06:52".into()),sunset:Some("17:21".into()),
             days:vec![crate::weather::Day{label:"今天".into(),rain:60,..Default::default()}],hours:hours.clone(),
             at:start,..Default::default()});

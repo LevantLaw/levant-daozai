@@ -89,8 +89,13 @@ pub struct Day {
 pub struct Hour {
     /// Unix 时间（秒），用于把「未来 24 小时」对齐到当前小时。
     pub at: i64,
+    /// 当地时间日期 YYYY-MM-DD，用于按天分组；旧缓存为空。
+    #[serde(default)]
+    pub date: String,
     /// 当地时间 HH:MM。
     pub label: String,
+    #[serde(default)]
+    pub temperature: Option<f32>,
     pub humidity: Option<u32>,
     pub wind: Option<f32>,
     /// 降水概率（%）。
@@ -102,6 +107,7 @@ pub struct Hour {
 /// 天气详情页的逐小时指标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metric {
+    Temp,
     Humidity,
     Wind,
     Rain,
@@ -110,6 +116,7 @@ pub enum Metric {
 impl Metric {
     pub fn key(self) -> &'static str {
         match self {
+            Self::Temp => "temp",
             Self::Humidity => "humidity",
             Self::Wind => "wind",
             Self::Rain => "rain",
@@ -117,6 +124,7 @@ impl Metric {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Temp => "温度",
             Self::Humidity => "湿度",
             Self::Wind => "风速",
             Self::Rain => "降水",
@@ -124,12 +132,14 @@ impl Metric {
     }
     pub fn unit(self) -> &'static str {
         match self {
+            Self::Temp => "°",
             Self::Humidity | Self::Rain => "%",
             Self::Wind => " km/h",
         }
     }
     pub fn value(self, hour: &Hour) -> Option<f32> {
         match self {
+            Self::Temp => hour.temperature,
             Self::Humidity => hour.humidity.map(|value| value as f32),
             Self::Wind => hour.wind,
             Self::Rain => hour.rain.map(|value| value as f32),
@@ -213,6 +223,14 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn description(&self)->&str {self.condition.as_deref().unwrap_or_else(||describe(self.code))}
+    /// 某个当地日期的逐小时数据，最多 24 条；没有数据时为空。
+    pub fn hours_on(&self, date: &str) -> Vec<&Hour> {
+        self.hours.iter().filter(|hour| hour.date == date).take(24).collect()
+    }
+    /// 该日期是否有足够的逐小时数据画出详情曲线。
+    pub fn day_has_hours(&self, date: &str) -> bool {
+        self.hours.iter().filter(|hour| hour.date == date).take(2).count() == 2
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -466,7 +484,7 @@ fn fetch_forecast(agent: &ureq::Agent, position: Position) -> Result<Snapshot, S
         query.append_pair("latitude", &format!("{:.4}", position.lat));
         query.append_pair("longitude", &format!("{:.4}", position.lon));
         query.append_pair("current", "temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m");
-        query.append_pair("hourly", "relative_humidity_2m,wind_speed_10m,precipitation_probability,precipitation");
+        query.append_pair("hourly", "temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation_probability,precipitation");
         query.append_pair("daily", "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset");
         query.append_pair("timezone", "auto");
         query.append_pair("forecast_days", &FORECAST_DAYS.to_string());
@@ -487,7 +505,7 @@ fn day_label(index: usize, date: &str) -> String {
     }
 }
 
-/// 逐小时预报：只保留当前小时起的 48 条，足够详情页的「未来 24 小时」。
+/// 逐小时预报：保留当前小时起七天的数据，供「未来 24 小时」和各日详情按日期取用。
 fn parse_hours(value: &Value) -> Vec<Hour> {
     use chrono::TimeZone;
     fn pick(items: Option<&Vec<Value>>, index: usize) -> Option<&Value> {
@@ -497,6 +515,7 @@ fn parse_hours(value: &Value) -> Vec<Hour> {
     let zone = value["timezone"].as_str().and_then(|zone| zone.parse::<chrono_tz::Tz>().ok());
     let offset = value["utc_offset_seconds"].as_i64().unwrap_or(0);
     let list = |key: &str| value["hourly"][key].as_array();
+    let temperature = list("temperature_2m");
     let humidity = list("relative_humidity_2m");
     let wind = list("wind_speed_10m");
     let rain = list("precipitation_probability");
@@ -515,13 +534,15 @@ fn parse_hours(value: &Value) -> Vec<Hour> {
         }
         hours.push(Hour {
             at,
+            date: text.get(0..10).unwrap_or_default().to_string(),
             label: text.get(11..16).unwrap_or("--:--").to_string(),
+            temperature: pick(temperature, index).and_then(Value::as_f64).map(|value| value as f32),
             humidity: pick(humidity, index).and_then(Value::as_u64).map(|value| value as u32),
             wind: pick(wind, index).and_then(Value::as_f64).map(|value| value as f32),
             rain: pick(rain, index).and_then(Value::as_u64).map(|value| value as u32),
             precip: pick(precip, index).and_then(Value::as_f64).map(|value| value as f32),
         });
-        if hours.len() >= 48 {
+        if hours.len() >= FORECAST_DAYS * 24 {
             break;
         }
     }
@@ -643,6 +664,10 @@ pub struct State {
     pub metric_open: Option<Metric>,
     /// 最近一次打开的指标详情，淡出过渡期间继续画它。
     pub last_metric: Option<Metric>,
+    /// 正在查看的预报日（YYYY-MM-DD）；`None` 为今天。
+    pub day_open: Option<String>,
+    /// 最近一次打开的预报日，淡出过渡期间继续画它。
+    pub last_day: Option<String>,
     /// 最近一次切换详情视图的时间（秒），驱动太阳滑入与曲线展开。
     pub detail_at: f64,
     /// 点击涟漪：页面局部坐标与触发时间。
@@ -668,6 +693,12 @@ impl State {
     /// 天气页是否正显示某个详情视图。
     pub fn detail_open(&self) -> bool {
         self.solar_open || self.metric_open.is_some()
+    }
+
+    /// 正在查看的预报日；日期为空或已不在预报里时返回 `None`（按今天处理）。
+    pub fn open_day<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Day> {
+        let date = self.day_open.as_deref()?;
+        snapshot.days.iter().find(|day| day.date == date)
     }
 
     pub fn load(city: &str, position: Option<&Position>) -> Self {
@@ -698,7 +729,7 @@ impl State {
     pub fn switch(&mut self, city: &str, position: Option<Position>, now: i64) {
         let city=city.trim().to_string();
         self.rx=None;self.loading=false;self.error=None;self.failures=0;
-        self.picker_open=false;self.solar_open=false;self.metric_open=None;self.last_metric=None;
+        self.picker_open=false;self.solar_open=false;self.metric_open=None;self.last_metric=None;self.day_open=None;self.last_day=None;
         // 设置页的搜索框是「添加城市」用的草稿，切换城市不改动它。
         self.manual_city=position.is_some();self.active_position=position.clone();
         self.snapshot=self.cached_for(&city,position.as_ref()).cloned();
@@ -1275,6 +1306,52 @@ mod tests {
         assert_eq!(older.days.len(),4);
         assert_eq!(older.sunrise.as_deref(),Some("06:52"));
         assert!(older.sun_times.is_none());
+    }
+
+    #[test]
+    fn weather_parses_hourly_temperature_and_keeps_older_hour_caches_readable() {
+        let now=chrono::Utc::now().timestamp();
+        let hour=(now-now.rem_euclid(3600))+3600;
+        let label=chrono::DateTime::from_timestamp(hour,0).unwrap().format("%Y-%m-%dT%H:%M").to_string();
+        let mut payload=sample();
+        payload["hourly"]=json!({
+            "time":[label],
+            "temperature_2m":[21.5],
+            "relative_humidity_2m":[58],
+            "wind_speed_10m":[12.0],
+            "precipitation_probability":[10],
+            "precipitation":[0.0]
+        });
+        let snapshot=parse("杭州",&payload).unwrap();
+        assert_eq!(snapshot.hours.len(),1);
+        assert_eq!(snapshot.hours[0].temperature,Some(21.5));
+        assert_eq!(snapshot.hours[0].date,label[..10],"逐小时数据应带当地日期");
+        assert_eq!(Metric::Temp.value(&snapshot.hours[0]),Some(21.5));
+        let mut old=serde_json::to_value(&snapshot.hours[0]).unwrap();
+        old.as_object_mut().unwrap().remove("temperature");
+        let hour:Hour=serde_json::from_value(old).unwrap();
+        assert_eq!(hour.temperature,None,"旧缓存没有逐小时温度时仍可读取");
+    }
+
+    #[test]
+    fn hourly_forecast_spans_multiple_days_for_day_details() {
+        let now=chrono::Utc::now().timestamp();
+        let start=now-now.rem_euclid(3600);
+        let times:Vec<String>=(0..60).map(|i|chrono::DateTime::from_timestamp(start+i*3600,0).unwrap().format("%Y-%m-%dT%H:%M").to_string()).collect();
+        let temps:Vec<f64>=(0..60).map(|i|10.0+i as f64*0.1).collect();
+        let mut payload=sample();
+        payload["hourly"]=json!({"time":times,"temperature_2m":temps});
+        let snapshot=parse("杭州",&payload).unwrap();
+        assert_eq!(snapshot.hours.len(),60,"逐小时数据应覆盖七天，而不是只留两天");
+        assert_eq!(snapshot.hours[0].date,times[0][..10],"每条逐小时数据带当地日期");
+        let mut dates:Vec<&str>=snapshot.hours.iter().map(|hour|hour.date.as_str()).collect();
+        dates.dedup();
+        assert!(dates.len()>=3,"60 小时至少跨三个日期：{dates:?}");
+        for date in dates {
+            let hours=snapshot.hours_on(date);
+            assert!((1..=24).contains(&hours.len()),"按日期取到的逐小时数据应为 1~24 条");
+            assert!(hours.iter().all(|hour|hour.date==date));
+        }
     }
 
     #[test]

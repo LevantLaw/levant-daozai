@@ -353,20 +353,17 @@ fn rain_glyph(c: &Card, x: f32, y: f32, color: Color32) {
     drops(c, x, y - 6.0, 11.0, 3, 0.55, color, None, false);
 }
 
-/// 详情页的视图页签：日照、湿度、风速、降水。
-fn detail_tabs() -> [(Option<weather::Metric>, f32, f32); 4] {
-    let mut x = 122.0;
-    let mut tabs = [(None, 0.0, 0.0); 4];
-    for (index, (metric, width)) in [
-        (None, 58.0),
-        (Some(weather::Metric::Humidity), 42.0),
-        (Some(weather::Metric::Wind), 42.0),
-        (Some(weather::Metric::Rain), 42.0),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        tabs[index] = (metric, x, width);
+/// 详情页的视图页签：今天有「日出日落」，其余日期只列指标。
+fn detail_tabs(today: bool) -> Vec<(Option<weather::Metric>, f32, f32)> {
+    let entries: &[(Option<weather::Metric>, f32)] = if today {
+        &[(Some(weather::Metric::Temp), 34.0), (None, 52.0), (Some(weather::Metric::Humidity), 34.0), (Some(weather::Metric::Wind), 34.0), (Some(weather::Metric::Rain), 34.0)]
+    } else {
+        &[(Some(weather::Metric::Temp), 34.0), (Some(weather::Metric::Humidity), 34.0), (Some(weather::Metric::Wind), 34.0), (Some(weather::Metric::Rain), 34.0)]
+    };
+    let mut tabs = Vec::with_capacity(entries.len());
+    let mut x = 114.0;
+    for &(metric, width) in entries {
+        tabs.push((metric, x, width));
         x += width + 3.0;
     }
     tabs
@@ -374,18 +371,28 @@ fn detail_tabs() -> [(Option<weather::Metric>, f32, f32); 4] {
 
 pub(crate) fn metric_color(metric: weather::Metric) -> Color32 {
     match metric {
+        weather::Metric::Temp => SUN,
         weather::Metric::Humidity => theme::CYAN,
         weather::Metric::Wind => theme::SOFT_GREEN,
         weather::Metric::Rain => RAIN,
     }
 }
 
+/// 页签文字：今天的温度详情叫「今日」，其余日期沿用指标名。
+fn tab_label(metric: Option<weather::Metric>, today: bool) -> &'static str {
+    match metric {
+        None => "日出日落",
+        Some(weather::Metric::Temp) if today => "今日",
+        Some(metric) => metric.label(),
+    }
+}
+
 /// 详情页顶部：返回胶囊、视图页签与地点。
-fn paint_detail_header(c: &Card, snapshot: &weather::Snapshot, active: Option<weather::Metric>, hover: [f32; 4]) {
+fn paint_detail_header(c: &Card, snapshot: &weather::Snapshot, active: Option<weather::Metric>, hover: [f32; 5], today: bool) {
     c.fill(34.0, 37.0, 76.0, 19.0, 9.5, Color32::from_white_alpha(14));
     c.path(&[(46.0, 42.5), (42.5, 46.5), (46.0, 50.5)], 1.4, theme::GRAY);
     c.text(51.0, 50.5, "返回天气", 10.0, W::Regular, theme::GRAY, H::Left);
-    for (index, (metric, x, width)) in detail_tabs().into_iter().enumerate() {
+    for (index, (metric, x, width)) in detail_tabs(today).into_iter().enumerate() {
         let on = metric == active;
         let accent = metric.map_or(SUN, metric_color);
         if on {
@@ -396,14 +403,14 @@ fn paint_detail_header(c: &Card, snapshot: &weather::Snapshot, active: Option<we
         c.text(
             x + width / 2.0,
             50.0,
-            metric.map_or("日出日落", weather::Metric::label),
+            tab_label(metric, today),
             9.5,
             if on { W::Semibold } else { W::Regular },
             if on { theme::WHITE } else { theme::GRAY },
             H::Center,
         );
     }
-    let place = c.fit(&snapshot.place, 10.0, W::Regular, 150.0);
+    let place = c.fit(&snapshot.place, 10.0, W::Regular, 60.0);
     let place_w = c.text(384.0, 50.5, &place, 10.0, W::Regular, theme::GRAY, H::Right);
     location_glyph(c, 384.0 - place_w - 7.0, 46.0, theme::GRAY, Color32::BLACK);
 }
@@ -419,7 +426,7 @@ fn weather_now(env: &Env) -> i64 {
 
 /// 日照视图：左侧倒计时，右侧太阳沿弧线滑到当前位置，底部 24 小时昼夜条。
 /// `slide` 为入场进度（0..1），太阳、亮轨与「现在」指针都随它从日出点出发。
-fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, slide: f32, tab_hover: [f32; 4]) {
+fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, slide: f32, tab_hover: [f32; 5]) {
     let times = snapshot.sun_times.as_ref();
     let progress = times.and_then(|times| times.progress(now));
     let today = times.filter(|times| (times.day_start..times.day_end).contains(&now));
@@ -427,7 +434,7 @@ fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, sli
     let set = snapshot.sunset.as_deref().unwrap_or("--:--");
 
     // 顶部：返回胶囊、页签与地点。
-    paint_detail_header(c, snapshot, None, tab_hover);
+    paint_detail_header(c, snapshot, None, tab_hover, true);
 
     // 左侧：倒计时与下一事件。
     let mut target = None;
@@ -561,27 +568,45 @@ fn paint_sun_times(c: &Card, snapshot: &weather::Snapshot, now: i64, t: f32, sli
 
 // ---------- 逐小时详情 ----------
 
-/// 湿度、风速、降水详情：左侧当前值与摘要，右侧未来 24 小时曲线。
+/// 温度、湿度、风速、降水详情：左侧摘要，右侧逐小时曲线。
+/// `day` 为预报日：按该日筛选逐小时数据；`None` 是今天的「未来 24 小时」。
 /// `hover` 为详情是否处于打开状态；淡出过渡期间不再响应曲线悬停。
-fn paint_metric_detail(c: &Card, snapshot: &weather::Snapshot, metric: weather::Metric, now: i64, slide: f32, tab_hover: [f32; 4], hover: bool) {
-    paint_detail_header(c, snapshot, Some(metric), tab_hover);
+fn paint_metric_detail(c: &Card, snapshot: &weather::Snapshot, metric: weather::Metric, now: i64, day: Option<&weather::Day>, slide: f32, tab_hover: [f32; 5], hover: bool) {
+    let today = day.is_none();
+    paint_detail_header(c, snapshot, Some(metric), tab_hover, today);
     let accent = metric_color(metric);
     let start = now - now.rem_euclid(3600);
-    let window: Vec<&weather::Hour> = snapshot.hours.iter().filter(|hour| hour.at >= start).take(24).collect();
+    let window: Vec<&weather::Hour> = match day {
+        Some(day) => snapshot.hours_on(&day.date),
+        None => snapshot.hours.iter().filter(|hour| hour.at >= start).take(24).collect(),
+    };
     let points: Vec<(String, f32)> = window
         .iter()
         .filter_map(|hour| metric.value(hour).map(|value| (hour.label.clone(), value)))
         .collect();
-    let current = match metric {
-        weather::Metric::Humidity => snapshot.humidity.map(|value| value as f32),
-        weather::Metric::Wind => snapshot.wind,
-        weather::Metric::Rain => points.first().map(|(_, value)| *value).or_else(|| snapshot.days.first().map(|day| day.rain as f32)),
+    let peak = points.iter().map(|(_, value)| *value).reduce(f32::max);
+    let current = match (day, metric) {
+        // 预报日没有「此刻」，大数字用当天的高温或峰值。
+        (Some(day), weather::Metric::Temp) => Some(day.high),
+        (Some(day), weather::Metric::Rain) => peak.or(Some(day.rain as f32)),
+        (Some(_), _) => peak,
+        (None, weather::Metric::Temp) => Some(snapshot.temp),
+        (None, weather::Metric::Humidity) => snapshot.humidity.map(|value| value as f32),
+        (None, weather::Metric::Wind) => snapshot.wind,
+        (None, weather::Metric::Rain) => points.first().map(|(_, value)| *value).or_else(|| snapshot.days.first().map(|day| day.rain as f32)),
     };
     let value = current.map_or_else(|| "—".into(), |value| format!("{value:.0}{}", metric.unit()));
     c.text(40.0, 78.0, metric.label(), 10.5, W::Regular, theme::GRAY, H::Left);
     c.text(39.0, 111.0, &value, 30.0, W::Bold, if current.is_some() { theme::WHITE } else { theme::DIM }, H::Left);
-    c.text(40.0, 128.0, "未来 24 小时", 9.5, W::Regular, theme::DIM, H::Left);
-    let (chip, note) = metric_summary(metric, &window, &points);
+    let subtitle = match day {
+        Some(day) => format!("{} · 逐小时", day.label),
+        None => "未来 24 小时".to_string(),
+    };
+    c.text(40.0, 128.0, &subtitle, 9.5, W::Regular, theme::DIM, H::Left);
+    let (chip, note) = match day {
+        Some(day) => day_summary(metric, &window, &points, day),
+        None => metric_summary(metric, &window, &points, snapshot.feels),
+    };
     if let Some(chip) = chip {
         let width = c.text_w(&chip, 10.5, W::Semibold) + 16.0;
         c.fill(36.0, 133.0, width, 19.0, 9.5, paint::alpha(accent, 0.16));
@@ -590,10 +615,36 @@ fn paint_metric_detail(c: &Card, snapshot: &weather::Snapshot, metric: weather::
     if let Some(note) = note {
         c.text(40.0, 168.0, &note, 9.5, W::Regular, theme::DIM, H::Left);
     }
-    paint_hourly_chart(c, metric, &points, accent, slide, hover);
+    paint_hourly_chart(c, metric, &points, accent, slide, hover, today);
 }
 
-fn metric_summary(metric: weather::Metric, window: &[&weather::Hour], points: &[(String, f32)]) -> (Option<String>, Option<String>) {
+/// 预报日摘要：大数字已经是当天的高温或峰值，胶囊只补充其余统计。
+fn day_summary(metric: weather::Metric, window: &[&weather::Hour], points: &[(String, f32)], day: &weather::Day) -> (Option<String>, Option<String>) {
+    if metric == weather::Metric::Temp {
+        return (Some(format!("最低 {:.0}°", day.low)), None);
+    }
+    if points.is_empty() {
+        return (None, None);
+    }
+    let (mut max, mut min, mut sum) = (f32::MIN, f32::MAX, 0.0);
+    for (_, value) in points {
+        max = max.max(*value);
+        min = min.min(*value);
+        sum += *value;
+    }
+    let avg = sum / points.len() as f32;
+    match metric {
+        weather::Metric::Temp => (None, None),
+        weather::Metric::Humidity => (Some(format!("最低 {min:.0}%")), Some(format!("平均 {avg:.0}%"))),
+        weather::Metric::Wind => (Some(format!("平均 {avg:.0} km/h")), None),
+        weather::Metric::Rain => {
+            let total: f32 = window.iter().filter_map(|hour| hour.precip).sum();
+            (Some(if total > 0.0 { format!("预计 {total:.1} mm") } else { format!("平均概率 {avg:.0}%") }), None)
+        }
+    }
+}
+
+fn metric_summary(metric: weather::Metric, window: &[&weather::Hour], points: &[(String, f32)], feels: Option<f32>) -> (Option<String>, Option<String>) {
     if points.is_empty() {
         return (None, None);
     }
@@ -607,6 +658,7 @@ fn metric_summary(metric: weather::Metric, window: &[&weather::Hour], points: &[
     }
     let avg = sum / points.len() as f32;
     match metric {
+        weather::Metric::Temp => (Some(format!("最高 {max:.0}° · 最低 {min:.0}°")), feels.map(|value| format!("体感 {value:.0}°"))),
         weather::Metric::Humidity => (Some(format!("最高 {max:.0}% · 最低 {min:.0}%")), Some(format!("平均 {avg:.0}%"))),
         weather::Metric::Wind => (Some(format!("峰值 {max:.0} km/h")), Some(format!("平均 {avg:.0} km/h"))),
         weather::Metric::Rain => {
@@ -617,30 +669,36 @@ fn metric_summary(metric: weather::Metric, window: &[&weather::Hour], points: &[
     }
 }
 
-/// 24 小时曲线：湿度、风速用面积线，降水用逐小时概率柱；`slide` 控制从左到右展开，
-/// `hover` 时悬停最近的数据点，显示竖向参考线、圆点与时间/数值提示。
-fn paint_hourly_chart(c: &Card, metric: weather::Metric, points: &[(String, f32)], accent: Color32, slide: f32, hover: bool) {
+/// 逐小时曲线：温度、湿度、风速用面积线，降水用逐小时概率柱；`slide` 控制从左到右展开，
+/// `today` 决定首点标注「现在」还是具体时刻；`hover` 时悬停最近的数据点，显示竖向参考线、圆点与时间/数值提示。
+fn paint_hourly_chart(c: &Card, metric: weather::Metric, points: &[(String, f32)], accent: Color32, slide: f32, hover: bool, today: bool) {
     let (x0, x1, top, bottom) = (196.0, 380.0, 78.0, 156.0);
     if points.len() < 2 {
         c.text(x0, 120.0, "逐小时数据待更新", 9.5, W::Regular, theme::DIM, H::Left);
         return;
     }
-    let max = match metric {
+    let (lo, hi) = match metric {
+        weather::Metric::Temp => {
+            let min = points.iter().map(|(_, value)| *value).fold(f32::INFINITY, f32::min);
+            let max = points.iter().map(|(_, value)| *value).fold(f32::NEG_INFINITY, f32::max);
+            let pad = ((max - min) * 0.25).max(1.0);
+            (min - pad, max + pad)
+        }
         weather::Metric::Wind => {
             let peak = points.iter().map(|(_, value)| *value).fold(0.0f32, f32::max);
-            ((peak * 1.2 / 5.0).ceil() * 5.0).max(10.0)
+            (0.0, ((peak * 1.2 / 5.0).ceil() * 5.0).max(10.0))
         }
-        _ => 100.0,
+        _ => (0.0, 100.0),
     };
-    let step = (x1 - x0) / 23.0;
-    let y = |value: f32| bottom - (value / max).clamp(0.0, 1.0) * (bottom - top);
+    let step = (x1 - x0) / (points.len() - 1) as f32;
+    let y = |value: f32| bottom - ((value - lo) / (hi - lo).max(1.0)).clamp(0.0, 1.0) * (bottom - top);
     c.seg((x0, bottom), (x1, bottom), 0.6, Color32::from_white_alpha(26));
     c.seg((x0, (top + bottom) / 2.0), (x1, (top + bottom) / 2.0), 0.6, Color32::from_white_alpha(14));
     c.seg((x0, top), (x1, top), 0.6, Color32::from_white_alpha(14));
-    let mid = max / 2.0;
+    let mid = (lo + hi) / 2.0;
     let mid_text = if (mid - mid.round()).abs() > 0.05 { format!("{mid:.1}{}", metric.unit()) } else { format!("{mid:.0}{}", metric.unit()) };
-    c.text(x1, top - 5.0, &format!("{max:.0}{}", metric.unit()), 8.0, W::Regular, theme::DIM, H::Right);
-    c.text(x1, bottom - 4.0, "0", 8.0, W::Regular, theme::DIM, H::Right);
+    c.text(x1, top - 5.0, &format!("{hi:.0}{}", metric.unit()), 8.0, W::Regular, theme::DIM, H::Right);
+    c.text(x1, bottom - 4.0, &format!("{lo:.0}{}", metric.unit()), 8.0, W::Regular, theme::DIM, H::Right);
 
     let reveal = ease_out(slide).max(0.02);
     let chart = c.clipped(x0, top - 8.0, (x1 - x0) * reveal, bottom - top + 16.0);
@@ -652,7 +710,7 @@ fn paint_hourly_chart(c: &Card, metric: weather::Metric, points: &[(String, f32)
             }
             let height = (bottom - y(*value)).max(1.0);
             let x = x0 + index as f32 * step - bar / 2.0;
-            chart.fill(x, bottom - height, bar, height, 1.6, paint::alpha(accent, 0.32 + 0.55 * (*value / max).clamp(0.0, 1.0)));
+            chart.fill(x, bottom - height, bar, height, 1.6, paint::alpha(accent, 0.32 + 0.55 * ((*value - lo) / (hi - lo).max(1.0)).clamp(0.0, 1.0)));
         }
     } else {
         let mut mesh = egui::Mesh::default();
@@ -679,15 +737,27 @@ fn paint_hourly_chart(c: &Card, metric: weather::Metric, points: &[(String, f32)
     let mid_w = c.text_w(&mid_text, 8.0, W::Regular);
     c.fill(x1 - mid_w - 2.0, (top + bottom) / 2.0 - 11.0, mid_w + 4.0, 12.0, 2.0, Color32::from_black_alpha(230));
     c.text(x1, (top + bottom) / 2.0 - 4.0, &mid_text, 8.0, W::Regular, theme::DIM, H::Right);
-    for index in [0usize, 6, 12, 18, 23] {
+    let last = points.len() - 1;
+    let mut ticks = vec![0usize];
+    for k in 1..4 {
+        let index = last * k / 4;
+        if index > *ticks.last().unwrap() {
+            ticks.push(index);
+        }
+    }
+    if *ticks.last().unwrap() != last {
+        ticks.push(last);
+    }
+    for index in ticks {
         let Some((label, _)) = points.get(index) else { continue };
         let x = x0 + index as f32 * step;
-        let (text, align) = if index == 0 {
+        let first = today && index == 0;
+        let (text, align) = if first {
             ("现在".to_string(), H::Left)
         } else {
-            (label.clone(), if index == 23 { H::Right } else { H::Center })
+            (label.clone(), if index == last { H::Right } else { H::Center })
         };
-        c.text(x, 172.0, &text, 8.5, W::Regular, if index == 0 { theme::WHITE } else { theme::DIM }, align);
+        c.text(x, 172.0, &text, 8.5, W::Regular, if first { theme::WHITE } else { theme::DIM }, align);
     }
     // 悬停最近的数据点：竖向参考线 + 高亮圆点 + 时间与数值提示。
     if hover {
@@ -714,8 +784,12 @@ fn paint_hourly_chart(c: &Card, metric: weather::Metric, points: &[(String, f32)
 
 /// `lift` / `press`：指针停在、按在日照入口卡上的过渡量。
 /// `tile_hover`：降水、湿度、风速三张小卡的悬停量。
-fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, press: f32, tile_hover: [f32; 3]) {
+/// `day_hover`：七天预报各列的悬停量；今天一列同时受左上实况块影响。
+fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, press: f32, tile_hover: [f32; 3], day_hover: [f32; 7]) {
     // 上方实况：动态大图标 + 温度 + 描述，右侧四张小卡。
+    if day_hover[0] > 0.0 {
+        c.fill(38.0, 36.0, 160.0, 64.0, 10.0, Color32::from_white_alpha((day_hover[0] * 8.0) as u8));
+    }
     let kind = weather::kind(snapshot.code, snapshot.day);
     c.glow(66.0, 72.0, 56.0, paint::alpha(tint(kind), 0.16));
     icon_at(c, 66.0, 72.0, 46.0, kind, Some(t));
@@ -755,7 +829,10 @@ fn paint_forecast(c: &Card, snapshot: &weather::Snapshot, t: f32, lift: f32, pre
     let curve_y = |temp: f32| 202.0 - (temp - lo) / (hi - lo).max(1.0) * 12.0;
     for index in 0..weather::FORECAST_DAYS {
         let x = col(index);
-        if index == 0 { c.fill(x - 24.0, 125.0, 48.0, 94.0, 9.0, Color32::from_white_alpha(9)); }
+        let hover = day_hover.get(index).copied().unwrap_or(0.0);
+        if index == 0 || hover > 0.0 {
+            c.fill(x - 24.0, 125.0, 48.0, 94.0, 9.0, Color32::from_white_alpha((9.0 + 8.0 * hover) as u8));
+        }
         let Some(day) = days.get(index) else { c.text(x, 172.0, "—", 12.0, W::Regular, theme::DIM, H::Center); continue; };
         c.text(x, 135.0, &day.label, 9.5, if index == 0 { W::Semibold } else { W::Regular }, if index == 0 { theme::WHITE } else { theme::GRAY }, H::Center);
         let date = day.date.get(5..10).map(|date| date.replace('-', "/")).unwrap_or_else(|| "--/--".into());
@@ -1061,6 +1138,8 @@ impl App {
             self.weather.solar_open=false;
             self.weather.metric_open=None;
             self.weather.last_metric=None;
+            self.weather.day_open=None;
+            self.weather.last_day=None;
             self.show_page(WEATHER_PAGE);
         }
     }
@@ -1074,6 +1153,8 @@ impl App {
             self.weather.solar_open=false;
             self.weather.metric_open=None;
             self.weather.last_metric=None;
+            self.weather.day_open=None;
+            self.weather.last_day=None;
             self.show_page(WEATHER_PAGE);
         }
     }
@@ -1087,6 +1168,8 @@ impl App {
             self.weather.solar_open=false;
             self.weather.metric_open=None;
             self.weather.last_metric=None;
+            self.weather.day_open=None;
+            self.weather.last_day=None;
             self.show_page(WEATHER_PAGE);
         }
     }
@@ -1124,8 +1207,7 @@ impl App {
     pub(crate) fn page_weather(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
         self.page_weather_body(c,env,cmds);
         if self.weather.detail_open() {self.weather.picker_open=false;return;}
-        // 地点行「📍 地名 ▾」是城市切换入口：在内容点击区之后注册，优先于「轻点切换日照」；
-        // 面板最后注册，命中优先级最高。
+        // 地点行「📍 地名 ▾」是城市切换入口：注册在页面内容之后、下拉面板之前，命中优先级高于概览卡片。
         let snapshot=self.weather.snapshot.clone();
         let (x,y,w,h)=self.weather_place_trigger(c,snapshot.as_ref());
         let place=c.hit(x,y,w,h,"weather-place").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("切换城市");
@@ -1190,23 +1272,65 @@ impl App {
             if offline { "，当前显示的是缓存" } else { "" }
         ));
 
-        let response=c.hit(36.0,34.0,347.0,WEATHER_H-48.0,"weather-view").on_hover_cursor(egui::CursorIcon::PointingHand);
-        if response.clicked(){
-            if self.weather.detail_open(){
+        // 整块内容只负责环境动效与悬停，不再承担「点哪都进日照」的切换；具体入口单独注册。
+        let response=c.hit(36.0,34.0,347.0,WEATHER_H-48.0,"weather-view");
+        enum Open { Solar, Metric(weather::Metric, Option<String>) }
+        let mut open=None;
+        let mut tap=None;
+        let mut tile_hover=[0.0f32;3];
+        let mut tab_hover=[0.0f32;5];
+        let mut hovered_day=None;
+        let (mut entry_on,mut entry_down)=(false,false);
+        if self.weather.detail_open(){
+            // 「返回天气」是唯一的返回入口；详情正文的点击不再自动退回概览。
+            let back=c.hit(34.0,37.0,76.0,19.0,"weather-back").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("返回天气");
+            if back.clicked(){
                 self.weather.solar_open=false;
                 self.weather.metric_open=None;
-            } else {
-                self.weather.solar_open=true;
-                self.weather.metric_open=None;
-                self.weather.last_metric=None;
-                self.weather.detail_at=env.t;
+                self.weather.day_open=None;
+                self.weather.picker_open=false;
+                tap=back.interact_pointer_pos().map(|p|c.to_local(p));
             }
-            let at=response.interact_pointer_pos().map(|p|c.to_local(p)).unwrap_or(egui::pos2(209.5,120.0));
-            self.weather.tap=Some((at.x,at.y,env.t));
-        }
-        // 三张指标小卡：点进对应的逐小时详情；注册在整块点击之后，优先响应。
-        let mut tile_hover=[0.0f32;3];
-        if !self.weather.detail_open(){
+            // 详情页顶部的视图页签；今天的页签多一个「日出日落」。
+            let today=self.weather.day_open.is_none();
+            for (index,(metric,x,width)) in detail_tabs(today).into_iter().enumerate(){
+                let hit=c.hit(x,34.0,width,23.0,("weather-tab",metric.map_or("sun",weather::Metric::key))).on_hover_cursor(egui::CursorIcon::PointingHand);
+                let (hover,_)=c.hover_t(&hit);
+                tab_hover[index]=hover;
+                if hit.clicked(){
+                    open=Some(metric.map_or(Open::Solar,|metric|Open::Metric(metric,self.weather.day_open.clone())));
+                    tap=hit.interact_pointer_pos().map(|p|c.to_local(p));
+                }
+            }
+        } else {
+            // 左上实况块与七天预报的今天列：进入今日温度详情。
+            let today_block=c.hit(36.0,34.0,168.0,68.0,"weather-today").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("查看今日详情");
+            if today_block.hovered(){hovered_day=Some(0);}
+            let span=371.0/weather::FORECAST_DAYS as f32;
+            let today_x=24.0+span*0.5;
+            let today_column=c.hit(today_x-24.0,125.0,48.0,91.0,"weather-day-today").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("查看今日详情");
+            if today_column.hovered(){hovered_day=Some(0);}
+            if today_block.clicked()||today_column.clicked(){
+                open=Some(Open::Metric(weather::Metric::Temp,None));
+                tap=if today_block.clicked(){today_block.interact_pointer_pos()}else{today_column.interact_pointer_pos()}.map(|p|c.to_local(p));
+            }
+            // 其余日期：只有拿到该日逐小时数据时才可点开当天详情。
+            for (index,day) in snapshot.days.iter().enumerate().take(weather::FORECAST_DAYS).skip(1){
+                if !snapshot.day_has_hours(&day.date) {continue;}
+                let x=24.0+span*(index as f32+0.5);
+                let hit=c.hit(x-24.0,125.0,48.0,91.0,("weather-day",index)).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("查看当天详情");
+                if hit.hovered(){hovered_day=Some(index);}
+                if hit.clicked(){
+                    open=Some(Open::Metric(weather::Metric::Temp,Some(day.date.clone())));
+                    tap=hit.interact_pointer_pos().map(|p|c.to_local(p));
+                }
+            }
+            // 日照入口卡：只点卡片本身进入日出日落。
+            let entry=c.hit(300.0,77.0,84.0,34.0,"weather-sun-entry").on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("查看日出日落");
+            entry_on=entry.hovered();
+            entry_down=entry.is_pointer_button_down_on();
+            if entry.clicked(){open=Some(Open::Solar);tap=entry.interact_pointer_pos().map(|p|c.to_local(p));}
+            // 三张指标小卡：点进对应的逐小时详情。
             for (index,(metric,x,y)) in [
                 (weather::Metric::Rain,212.0,38.0),
                 (weather::Metric::Humidity,300.0,38.0),
@@ -1216,32 +1340,26 @@ impl App {
                 let (hover,_)=c.hover_t(&hit);
                 tile_hover[index]=hover;
                 if hit.clicked(){
+                    open=Some(Open::Metric(metric,None));
+                    tap=hit.interact_pointer_pos().map(|p|c.to_local(p));
+                }
+            }
+        }
+        if let Some(open)=open {
+            self.weather.detail_at=env.t;
+            self.weather.picker_open=false;
+            match open {
+                Open::Solar=>{self.weather.solar_open=true;self.weather.metric_open=None;self.weather.last_metric=None;self.weather.day_open=None;self.weather.last_day=None;}
+                Open::Metric(metric,day)=>{
                     self.weather.solar_open=false;
                     self.weather.metric_open=Some(metric);
                     self.weather.last_metric=Some(metric);
-                    self.weather.detail_at=env.t;
-                    self.weather.picker_open=false;
-                    let at=hit.interact_pointer_pos().map(|p|c.to_local(p)).unwrap_or(egui::pos2(x+42.0,y+17.0));
-                    self.weather.tap=Some((at.x,at.y,env.t));
+                    self.weather.last_day=day.clone();
+                    self.weather.day_open=day;
                 }
             }
         }
-        // 详情页顶部的视图页签；同样注册在整块点击之后。
-        let mut tab_hover=[0.0f32;4];
-        if self.weather.detail_open(){
-            for (index,(metric,x,width)) in detail_tabs().into_iter().enumerate(){
-                let hit=c.hit(x,34.0,width,23.0,("weather-tab",metric.map_or("sun",weather::Metric::key))).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let (hover,_)=c.hover_t(&hit);
-                tab_hover[index]=hover;
-                if hit.clicked(){
-                    self.weather.detail_at=env.t;
-                    match metric {
-                        None=>{self.weather.solar_open=true;self.weather.metric_open=None;self.weather.last_metric=None;}
-                        Some(metric)=>{self.weather.solar_open=false;self.weather.metric_open=Some(metric);self.weather.last_metric=Some(metric);}
-                    }
-                }
-            }
-        }
+        if let Some(p)=tap {self.weather.tap=Some((p.x,p.y,env.t));}
         let ctx=c.ui.ctx().clone();
         // 进页面后先动几秒再静止；指针停在页面上时继续动。离开再回来重新计时。
         let seen_id=egui::Id::new(("weather-page-seen",c.live));
@@ -1250,25 +1368,28 @@ impl App {
         ctx.data_mut(|d|d.insert_temp(seen_id,(seen,env.t)));
         let ambient=c.live && (response.hovered() || env.t-seen<AMBIENT_SECS);
         let t=ambient_clock(&ctx,egui::Id::new(("weather-ambient",c.live)),ambient,env.t);
-        // 日照入口卡的悬停与按下：只在指针落在卡片范围内时生效。
-        let on_entry=response.hover_pos().map(|p|c.to_local(p)).is_some_and(|p|(300.0..384.0).contains(&p.x)&&(77.0..111.0).contains(&p.y)) && !self.weather.detail_open();
-        let lift=ctx.animate_bool_with_time(egui::Id::new(("weather-entry-lift",c.live)),on_entry,0.25);
-        let press=ctx.animate_bool_with_time(egui::Id::new(("weather-entry-press",c.live)),on_entry&&response.is_pointer_button_down_on(),0.08);
+        // 日照入口卡与七天预报各列的悬停过渡；详情打开后不再响应。
         let detail=self.weather.detail_open();
+        let on_entry=entry_on&&!detail;
+        let lift=ctx.animate_bool_with_time(egui::Id::new(("weather-entry-lift",c.live)),on_entry,0.25);
+        let press=ctx.animate_bool_with_time(egui::Id::new(("weather-entry-press",c.live)),entry_down&&!detail,0.08);
+        let day_hover: [f32; 7] = std::array::from_fn(|index| ctx.animate_bool_with_time(egui::Id::new(("weather-day-hover",c.live,index)), !detail && hovered_day==Some(index), 0.12));
         let mix=ctx.animate_bool_with_time(egui::Id::new(("weather-view-blend",c.live)),detail,0.24);
         let slide=((env.t-self.weather.detail_at) as f32/SUN_SLIDE).clamp(0.0,1.0);
         // 淡出期间继续画最近一次打开的详情；淡入与切换都按当前状态选视图。
         let shown_metric=self.weather.metric_open.or_else(|| if self.weather.solar_open {None} else {self.weather.last_metric});
+        let shown_date=if self.weather.metric_open.is_some(){self.weather.day_open.clone()}else{self.weather.last_day.clone()};
+        let shown_day=shown_date.as_deref().and_then(|date|snapshot.days.iter().find(|day|day.date==date));
         // 两个视图交叉淡入，同时轻微缩放，切换有景深感。
         if mix<1.0 {
             let forecast=c.faded((1.0-mix).powi(2)).scaled(209.5,128.0,1.0-0.04*mix).ghost();
-            paint_forecast(&forecast,&snapshot,t,lift,press,tile_hover);
+            paint_forecast(&forecast,&snapshot,t,lift,press,tile_hover,day_hover);
         }
         if mix>0.0 {
             let detail=c.faded(mix.powi(2)).scaled(209.5,128.0,0.96+0.04*mix).ghost();
             let now=weather_now(env);
             match shown_metric {
-                Some(metric)=>paint_metric_detail(&detail,&snapshot,metric,now,if self.weather.metric_open.is_some(){slide}else{1.0},tab_hover,self.weather.metric_open.is_some()),
+                Some(metric)=>paint_metric_detail(&detail,&snapshot,metric,now,shown_day,if self.weather.metric_open.is_some(){slide}else{1.0},tab_hover,self.weather.metric_open.is_some()),
                 None=>paint_sun_times(&detail,&snapshot,now,t,if self.weather.solar_open{slide}else{1.0},tab_hover),
             }
         }
@@ -1282,7 +1403,7 @@ impl App {
         }
         if c.live {
             // 只有过渡动画进行中才逐帧重绘；常态由 ambient_clock 决定，静止时不重绘。
-            if self.weather.tap.is_some() || (detail && slide<1.0) || (mix>0.0&&mix<1.0) || (lift>0.0&&lift<1.0) || (press>0.0&&press<1.0) {ctx.request_repaint();}
+            if self.weather.tap.is_some() || (detail && slide<1.0) || (mix>0.0&&mix<1.0) || (lift>0.0&&lift<1.0) || (press>0.0&&press<1.0) || day_hover.iter().any(|value| *value>0.0&&*value<1.0) {ctx.request_repaint();}
         }
     }
 
